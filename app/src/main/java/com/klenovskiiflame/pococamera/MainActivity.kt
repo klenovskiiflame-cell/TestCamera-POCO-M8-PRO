@@ -36,7 +36,6 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -230,15 +229,8 @@ class MainActivity : ComponentActivity() {
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setJpegQuality(100)
             if (preferredSize != null) {
-                captureBuilder.setResolutionSelector(
-                    ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                preferredSize,
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                            )
-                        ).build()
-                )
+                @Suppress("DEPRECATION")
+                captureBuilder.setTargetResolution(preferredSize)
             }
 
             val capture = captureBuilder.build()
@@ -354,10 +346,8 @@ class MainActivity : ComponentActivity() {
         val focal = d.focalLengths?.joinToString("/") { String.format(Locale.US, "%.1f", it) }
             ?.takeIf { it.isNotBlank() }?.let { " • $it мм" } ?: ""
         val actual = imageCapture?.resolutionInfo?.resolution
-        val resolution = actual?.let { "
-Фото ${it.width}×${it.height}" } ?: ""
-        val pref = d.preferredJpegSize()?.let { "
-Цель ${it.width}×${it.height}" } ?: ""
+        val resolution = actual?.let { "\\nФото ${it.width}×${it.height}" } ?: ""
+        val pref = d.preferredJpegSize()?.let { "\\nЦель ${it.width}×${it.height}" } ?: ""
         lensView.text = "${d.friendlyName()} • ID ${d.id}$focal$resolution$pref"
         switchButton.text = "Объектив ${selectedIndex + 1}/${appCameras.size} ↻"
     }
