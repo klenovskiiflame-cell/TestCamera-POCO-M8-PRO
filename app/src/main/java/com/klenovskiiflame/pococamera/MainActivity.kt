@@ -873,7 +873,7 @@ class MainActivity : ComponentActivity() {
             refreshFeatureLabels()
             refreshShutterStyle()
             refreshZoomButtons()
-            statusView.text = "Готово • ${descriptor.friendlyName()} • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}
+            statusView.text = "Готово • ${descriptor.friendlyName()} • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}"
         } catch (e: Exception) {
             activeCamera = null
             imageCapture = null
