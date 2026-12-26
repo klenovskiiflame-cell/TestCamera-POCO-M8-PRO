@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var lensView: TextView
     private lateinit var zoomView: TextView
     private lateinit var evView: TextView
-    private lateinit var switchButton: Button
+    private lateinit var switchButton: TextView
     private lateinit var flashButton: Button
     private lateinit var featureButton: Button
     private lateinit var manualButton: Button
