@@ -194,6 +194,35 @@ class MainActivity : ComponentActivity() {
         toolsRow.addView(button("Camera2 отчёт") { exportReport() }, weightParams(1f))
         root.addView(toolsRow)
 
+        val modesRow = row()
+        featureButton = button("Режим: обычный") { cycleExtensionMode() }
+        modesRow.addView(featureButton, weightParams(1.15f))
+        manualButton = button("PRO: авто") { cycleManualPreset() }
+        modesRow.addView(manualButton, weightParams(0.85f))
+        whiteBalanceButton = button("WB: авто") { cycleWhiteBalance() }
+        modesRow.addView(whiteBalanceButton, weightParams(0.85f))
+        root.addView(modesRow)
+
+        val captureModesRow = row()
+        rawButton = button("RAW / DNG") { captureRawDng() }
+        captureModesRow.addView(rawButton, weightParams(1f))
+        bracketButton = button("HDR брекетинг") { captureBracket() }
+        captureModesRow.addView(bracketButton, weightParams(1f))
+        burstButton = button("Серия ×5") { captureBurst() }
+        captureModesRow.addView(burstButton, weightParams(1f))
+        root.addView(captureModesRow)
+
+        val utilityRow = row()
+        ultraHdrButton = button("Ultra HDR: авто") { toggleUltraHdr() }
+        utilityRow.addView(ultraHdrButton, weightParams(1f))
+        timerButton = button("Таймер: выкл.") { cycleTimer() }
+        utilityRow.addView(timerButton, weightParams(0.85f))
+        focusButton = button("Фокус: AF") { cycleManualFocus() }
+        utilityRow.addView(focusButton, weightParams(0.85f))
+        videoButton = button("Видео 4K") { toggleVideoRecording() }
+        utilityRow.addView(videoButton, weightParams(1f))
+        root.addView(utilityRow)
+
         setContentView(root)
     }
 
