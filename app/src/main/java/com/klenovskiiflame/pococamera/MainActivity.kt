@@ -347,6 +347,8 @@ class MainActivity : ComponentActivity() {
             refreshZoom()
             refreshExposure()
             refreshFlash()
+            refreshProControlLabels()
+            refreshFeatureLabels()
             statusView.text = "Камера ${descriptor.id} активна • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}"
             refreshFeatureLabels()
             refreshProControlLabels()
@@ -418,6 +420,9 @@ class MainActivity : ComponentActivity() {
         selectedIndex = (selectedIndex + 1) % appCameras.size
         selectedExtensionMode = -1
         ultraHdrRequested = false
+        manualMode = false
+        manualPresetIndex = 0
+        focusIndex = 0
         bindSelectedCamera()
     }
 
@@ -587,8 +592,16 @@ class MainActivity : ComponentActivity() {
             toast("HAL не объявляет MANUAL_SENSOR для этого модуля.")
             return
         }
-        manualMode = true
-        manualPresetIndex = (manualPresetIndex + 1) % 4
+        if (!manualMode) {
+            manualMode = true
+            manualPresetIndex = 0
+        } else if (manualPresetIndex >= 3) {
+            resetManualMode()
+            statusView.text = "Автоэкспозиция включена."
+            return
+        } else {
+            manualPresetIndex++
+        }
         val isoPresets = listOf(100, 200, 400, 800)
         val shutterNs = listOf(8_000_000L, 16_666_667L, 33_333_333L, 66_666_667L)
         val iso = isoPresets[manualPresetIndex].coerceIn(
