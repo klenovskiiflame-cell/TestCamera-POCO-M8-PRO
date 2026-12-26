@@ -67,6 +67,9 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -213,6 +216,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             isFocusableInTouchMode = true
@@ -472,8 +476,18 @@ class MainActivity : ComponentActivity() {
             )
         )
 
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val topParams = topPanel.layoutParams as FrameLayout.LayoutParams
+            topParams.topMargin = bars.top + dp(6)
+            topPanel.layoutParams = topParams
+            bottomPanel.setPadding(dp(12), dp(16), dp(12), bars.bottom + dp(8))
+            insets
+        }
+
         buildMoreMenuControls()
         setContentView(root)
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun cameraPill(
