@@ -280,7 +280,12 @@ class MainActivity : ComponentActivity() {
                     exposureTimeRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
                     minimumFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
                     availableAwbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(),
-                    depthOutputSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT)
+                    depthOutputSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT),
+                    noiseReductionModes = c.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES) ?: intArrayOf(),
+                    edgeModes = c.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES) ?: intArrayOf(),
+                    hotPixelModes = c.get(CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES) ?: intArrayOf(),
+                    shadingModes = c.get(CameraCharacteristics.SHADING_AVAILABLE_MODES) ?: intArrayOf(),
+                    opticalStabilizationModes = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()
                 )
             }
         } catch (e: CameraAccessException) {
@@ -343,6 +348,7 @@ class MainActivity : ComponentActivity() {
             imageCapture = capture
             flashOn = false
             capture.flashMode = ImageCapture.FLASH_MODE_OFF
+            applyMaxQualityPipeline()
             refreshLensLabels()
             refreshZoom()
             refreshExposure()
@@ -796,6 +802,59 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyMaxQualityPipeline() {
+        val active = activeCamera ?: return
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        try {
+            val options = CaptureRequestOptions.Builder()
+            var configured = false
+            if (descriptor.noiseReductionModes.contains(CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.NOISE_REDUCTION_MODE,
+                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                )
+                configured = true
+            }
+            if (descriptor.edgeModes.contains(CaptureRequest.EDGE_MODE_HIGH_QUALITY)) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.EDGE_MODE,
+                    CaptureRequest.EDGE_MODE_HIGH_QUALITY
+                )
+                configured = true
+            }
+            if (descriptor.hotPixelModes.contains(CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY)) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.HOT_PIXEL_MODE,
+                    CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY
+                )
+                configured = true
+            }
+            if (descriptor.shadingModes.contains(CaptureRequest.SHADING_MODE_HIGH_QUALITY)) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.SHADING_MODE,
+                    CaptureRequest.SHADING_MODE_HIGH_QUALITY
+                )
+                configured = true
+            }
+            if (descriptor.opticalStabilizationModes.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)) {
+                options.setCaptureRequestOption(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                )
+                configured = true
+            }
+            if (configured) {
+                Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options.build())
+                statusView.text = "Активирован HAL quality pipeline • NR/edge/OIS по возможностям модуля"
+            }
+        } catch (e: Exception) {
+            // OEM Camera2 pipelines can reject optional quality requests. Keep
+            // the standard CameraX capture path alive instead of failing preview.
+            statusView.text = "Стандартный HAL pipeline: ${e.message ?: "доп. режимы не приняты"}"
+        }
+    }
+
     private fun toggleFlash() {
         val desc = appCameras.getOrNull(selectedIndex)
         if (desc?.flashAvailable != true) {
@@ -1111,6 +1170,11 @@ class MainActivity : ComponentActivity() {
         val exposureTimeRange: Range<Long>?,
         val minimumFocusDistance: Float,
         val availableAwbModes: IntArray,
-        val depthOutputSupported: Boolean
+        val depthOutputSupported: Boolean,
+        val noiseReductionModes: IntArray,
+        val edgeModes: IntArray,
+        val hotPixelModes: IntArray,
+        val shadingModes: IntArray,
+        val opticalStabilizationModes: IntArray
     )
 }
