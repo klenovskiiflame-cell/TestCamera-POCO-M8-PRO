@@ -634,36 +634,49 @@ class MainActivity : ComponentActivity() {
     private fun selectZoomPreset(zoom: Float) {
         val rear = appCameras.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
         if (rear.isEmpty()) return
-        if (zoom < 1f) {
+        val targetDescriptor = if (zoom < 1f) {
             if (rear.size < 2) {
                 toast("Сверхширокий модуль не опубликован прошивкой.")
                 return
             }
-            val ultraWide = rear.minByOrNull { it.focalLengths?.minOrNull() ?: Float.MAX_VALUE }
-            if (ultraWide == null) {
-                toast("Сверхширокий модуль не опубликован прошивкой.")
-                return
-            }
-            selectedIndex = appCameras.indexOf(ultraWide).coerceAtLeast(0)
-            selectedZoomPreset = 0.6f
-            bindSelectedCamera()
-            activeCamera?.cameraControl?.setZoomRatio(1f)
+            rear.minByOrNull { it.focalLengths?.minOrNull() ?: Float.MAX_VALUE }
         } else {
-            val main = rear.maxByOrNull { it.focalLengths?.maxOrNull() ?: Float.MIN_VALUE }
-            if (main != null) {
-                selectedIndex = appCameras.indexOf(main).coerceAtLeast(0)
-                bindSelectedCamera()
-            }
-            selectedZoomPreset = zoom
-            val state = activeCamera?.cameraInfo?.zoomState?.value
-            if (state != null) {
-                if (zoom > state.maxZoomRatio) {
-                    toast("Максимальный зум этой камеры: ${state.maxZoomRatio}×")
-                }
-                activeCamera?.cameraControl?.setZoomRatio(zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio))
-            }
+            rear.maxByOrNull { it.focalLengths?.maxOrNull() ?: Float.MIN_VALUE }
+        } ?: return
+
+        val targetIndex = appCameras.indexOf(targetDescriptor).coerceAtLeast(0)
+        val changedLens = targetIndex != selectedIndex
+        selectedIndex = targetIndex
+        selectedZoomPreset = zoom
+
+        if (changedLens) {
+            selectedExtensionMode = if (selectedUiMode == "NIGHT") ExtensionMode.NIGHT
+                else if (selectedUiMode == "PORTRAIT") ExtensionMode.BOKEH else -1
+            bindSelectedCamera()
+            mainHandler.postDelayed({
+                applyZoomPresetToCurrentCamera(zoom)
+            }, 180L)
+        } else {
+            applyZoomPresetToCurrentCamera(zoom)
         }
         refreshZoomButtons()
+    }
+
+    private fun applyZoomPresetToCurrentCamera(zoom: Float) {
+        val state = activeCamera?.cameraInfo?.zoomState?.value
+        if (state == null) {
+            mainHandler.postDelayed({
+                val retry = activeCamera?.cameraInfo?.zoomState?.value ?: return@postDelayed
+                val ratio = if (zoom < 1f) 1f else zoom.coerceIn(retry.minZoomRatio, retry.maxZoomRatio)
+                activeCamera?.cameraControl?.setZoomRatio(ratio)
+            }, 120L)
+            return
+        }
+        val ratio = if (zoom < 1f) 1f else zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        if (zoom > state.maxZoomRatio) {
+            toast("Максимальный зум этой камеры: ${state.maxZoomRatio}×")
+        }
+        activeCamera?.cameraControl?.setZoomRatio(ratio)
     }
 
     private fun refreshZoomButtons() {
