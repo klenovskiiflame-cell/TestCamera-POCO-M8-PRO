@@ -2,6 +2,8 @@ package com.klenovskiiflame.pococamera
 
 import android.Manifest
 import android.content.ContentValues
+import android.content.Intent
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.ImageFormat
@@ -27,7 +29,10 @@ import android.util.Rational
 import android.util.Size
 import android.util.SizeF
 import android.view.Gravity
+import android.graphics.drawable.GradientDrawable
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Button
@@ -95,6 +100,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var gridButton: Button
     private lateinit var levelButton: Button
     private lateinit var overlayView: CameraOverlayView
+    private lateinit var shutterView: TextView
+    private lateinit var thumbnailButton: TextView
+    private lateinit var zoomContainer: LinearLayout
+    private lateinit var modeContainer: LinearLayout
+    private lateinit var moreMenuControls: LinearLayout
+    private val zoomButtons = mutableListOf<Button>()
+    private val modeButtons = linkedMapOf<String, Button>()
+    private var selectedZoomPreset = 1f
+    private var selectedUiMode = "PHOTO"
+    private var latestPhotoUri: Uri? = null
 
     private val cameraManager: CameraManager
         get() = getSystemService(CAMERA_SERVICE) as CameraManager
@@ -196,109 +211,477 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.rgb(8, 8, 8))
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isFocusableInTouchMode = true
         }
 
-        statusView = text("POCO CAMERA LAB • alpha", 12f).also {
-            root.addView(it, matchWrap())
-        }
-        lensView = text("Поиск камер…", 15f).also {
-            it.setPadding(0, dp(4), 0, dp(8))
-            root.addView(it, matchWrap())
-        }
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
-            setOnTouchListener { view, event ->
+            setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_UP) {
-                    val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                    val point = meteringPointFactory.createPoint(event.x, event.y)
                     val action = FocusMeteringAction.Builder(
                         point,
                         FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
                     ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
                     activeCamera?.cameraControl?.startFocusAndMetering(action)
-                    statusView.text = "Фокусировка и экспозиция по точке касания"
+                    statusView.text = "Фокус и экспозиция зафиксированы по точке касания"
                     true
                 } else true
             }
         }
-        val previewContainer = FrameLayout(this)
-        previewContainer.addView(previewView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
+
+        val previewLayer = FrameLayout(this)
+        previewLayer.addView(
+            previewView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
         overlayView = CameraOverlayView(this)
-        previewContainer.addView(overlayView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        root.addView(previewContainer, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
+        previewLayer.addView(
+            overlayView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        root.addView(
+            previewLayer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
 
-        val lensRow = row()
-        switchButton = button("Объектив ↻") { switchCamera() }
-        lensRow.addView(switchButton, weightParams(1f))
-        lensRow.addView(button("−") { changeZoom(1f / 1.25f) }, weightParams(0.55f))
-        zoomView = text("1.0×", 16f)
-        lensRow.addView(zoomView, LinearLayout.LayoutParams(0, dp(48), 0.8f))
-        lensRow.addView(button("+") { changeZoom(1.25f) }, weightParams(0.55f))
-        root.addView(lensRow)
+        val topPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(6))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(218, 0, 0, 0), Color.argb(0, 0, 0, 0))
+            )
+        }
 
-        val captureRow = row()
-        captureRow.addView(button("− EV") { changeExposure(-1) }, weightParams(0.75f))
-        evView = text("EV 0.0", 14f)
-        captureRow.addView(evView, LinearLayout.LayoutParams(0, dp(52), 0.9f))
-        captureRow.addView(button("СНИМОК", 14f) { capturePhoto() },
-            LinearLayout.LayoutParams(0, dp(54), 1.35f))
-        captureRow.addView(button("+ EV") { changeExposure(1) }, weightParams(0.75f))
-        root.addView(captureRow)
+        val topRow = row()
+        flashButton = cameraPill("⚡ Auto") { toggleFlash() }
+        topRow.addView(flashButton, weightParams(1f))
+        featureButton = cameraPill("HDR+") { cycleExtensionMode() }
+        topRow.addView(featureButton, weightParams(1f))
+        val gridQuickButton = cameraPill("▦") { toggleGrid() }
+        topRow.addView(gridQuickButton, LinearLayout.LayoutParams(dp(48), dp(44)))
+        val settingsButton = cameraPill("☷") { showMoreMenu() }
+        topRow.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(44)))
+        topPanel.addView(topRow)
 
-        val toolsRow = row()
-        flashButton = button("Вспышка: выкл.") { toggleFlash() }
-        toolsRow.addView(flashButton, weightParams(1f))
-        toolsRow.addView(button("Camera2 отчёт") { exportReport() }, weightParams(1f))
-        root.addView(toolsRow)
+        lensView = text("POCO CAMERA • поиск камер", 12f).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            setTextColor(Color.WHITE)
+            background = roundedBackground(Color.argb(75, 0, 0, 0), dp(14))
+        }
+        val lensParams = matchWrap().apply {
+            topMargin = dp(7)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        topPanel.addView(lensView, lensParams)
 
-        val modesRow = row()
-        featureButton = button("Режим: обычный") { cycleExtensionMode() }
-        modesRow.addView(featureButton, weightParams(1.15f))
-        manualButton = button("PRO: авто") { cycleManualPreset() }
-        modesRow.addView(manualButton, weightParams(0.85f))
-        whiteBalanceButton = button("WB: авто") { cycleWhiteBalance() }
-        modesRow.addView(whiteBalanceButton, weightParams(0.85f))
-        root.addView(modesRow)
+        root.addView(
+            topPanel,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            ).apply {
+                topMargin = dp(30)
+            }
+        )
 
-        val captureModesRow = row()
-        rawButton = button("RAW / DNG") { captureRawDng() }
-        captureModesRow.addView(rawButton, weightParams(1f))
-        bracketButton = button("HDR брекетинг") { captureBracket() }
-        captureModesRow.addView(bracketButton, weightParams(1f))
-        burstButton = button("Серия ×5") { captureBurst() }
-        captureModesRow.addView(burstButton, weightParams(1f))
-        root.addView(captureModesRow)
+        val bottomPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(12), dp(16), dp(12), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(220, 0, 0, 0), Color.argb(245, 0, 0, 0))
+            ).apply {
+                cornerRadii = floatArrayOf(
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+            }
+        }
 
-        val utilityRow = row()
-        ultraHdrButton = button("Ultra HDR: авто") { toggleUltraHdr() }
-        utilityRow.addView(ultraHdrButton, weightParams(1f))
-        timerButton = button("Таймер: выкл.") { cycleTimer() }
-        utilityRow.addView(timerButton, weightParams(0.85f))
-        focusButton = button("Фокус: AF") { cycleManualFocus() }
-        utilityRow.addView(focusButton, weightParams(0.85f))
-        videoButton = button("Видео 4K") { toggleVideoRecording() }
-        utilityRow.addView(videoButton, weightParams(1f))
-        root.addView(utilityRow)
+        zoomContainer = row().apply { gravity = Gravity.CENTER }
+        listOf(0.6f, 1f, 2f, 5f).forEach { zoom ->
+            val label = when (zoom) {
+                0.6f -> "0.6×"
+                1f -> "1×"
+                else -> "${zoom.toInt()}×"
+            }
+            val chip = cameraPill(label, zoom == selectedZoomPreset) {
+                selectZoomPreset(zoom)
+            }
+            zoomButtons.add(chip)
+            zoomContainer.addView(
+                chip,
+                LinearLayout.LayoutParams(dp(58), dp(42)).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                }
+            )
+        }
+        bottomPanel.addView(zoomContainer)
 
-        val compositionRow = row()
-        gridButton = button("Сетка: выкл.") { toggleGrid() }
-        compositionRow.addView(gridButton, weightParams(1f))
-        levelButton = button("Уровень: выкл.") { toggleLevel() }
-        compositionRow.addView(levelButton, weightParams(1f))
-        root.addView(compositionRow)
+        val modeScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = ViewGroup.OVER_SCROLL_NEVER
+        }
+        modeContainer = row().apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val modes = listOf(
+            "NIGHT" to "Ночь",
+            "PORTRAIT" to "Портрет",
+            "PHOTO" to "Фото",
+            "VIDEO" to "Видео",
+            "MORE" to "Ещё"
+        )
+        modes.forEach { (key, label) ->
+            val chip = cameraPill(label, key == selectedUiMode) {
+                selectUiMode(key)
+            }
+            modeButtons[key] = chip
+            modeContainer.addView(
+                chip,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)).apply {
+                    setMargins(dp(5), 0, dp(5), 0)
+                }
+            )
+        }
+        modeScroll.addView(modeContainer)
+        bottomPanel.addView(
+            modeScroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(56)
+            )
+        )
 
+        val shutterRow = row().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(3), dp(12), dp(5))
+        }
+        thumbnailButton = TextView(this).apply {
+            text = "▧"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = roundedBackground(Color.argb(155, 35, 35, 35), dp(32))
+            setOnClickListener { openLatestPhoto() }
+        }
+        shutterRow.addView(
+            thumbnailButton,
+            LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+                weight = 1f
+                gravity = Gravity.CENTER
+            }
+        )
+
+        shutterView = TextView(this).apply {
+            text = " "
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke(dp(5), Color.WHITE)
+            }
+            setOnClickListener {
+                when (selectedUiMode) {
+                    "VIDEO" -> toggleVideoRecording()
+                    else -> capturePhoto()
+                }
+            }
+        }
+        val shutterOuter = FrameLayout(this).apply {
+            background = roundedBackground(Color.TRANSPARENT, dp(48)).apply {
+                setStroke(dp(2), Color.WHITE)
+            }
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            addView(shutterView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
+        shutterRow.addView(
+            shutterOuter,
+            LinearLayout.LayoutParams(dp(82), dp(82)).apply {
+                gravity = Gravity.CENTER
+            }
+        )
+
+        switchButton = TextView(this).apply {
+            text = "⟳"
+            textSize = 30f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = roundedBackground(Color.argb(155, 35, 35, 35), dp(32))
+            setOnClickListener { switchFacing() }
+        }
+        shutterRow.addView(
+            switchButton,
+            LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+                weight = 1f
+                gravity = Gravity.CENTER
+            }
+        )
+        bottomPanel.addView(shutterRow)
+
+        val exposureRow = row().apply { gravity = Gravity.CENTER }
+        exposureRow.addView(cameraPill("−") { changeExposure(-1) },
+            LinearLayout.LayoutParams(dp(46), dp(40)))
+        evView = text("EV 0.0", 13f).apply {
+            setTextColor(Color.WHITE)
+            background = roundedBackground(Color.argb(140, 35, 35, 35), dp(20))
+            gravity = Gravity.CENTER
+        }
+        exposureRow.addView(evView, LinearLayout.LayoutParams(dp(90), dp(40)))
+        exposureRow.addView(cameraPill("+") { changeExposure(1) },
+            LinearLayout.LayoutParams(dp(46), dp(40)))
+        bottomPanel.addView(exposureRow)
+
+        statusView = text("POCO CAMERA LAB", 10f).apply {
+            setTextColor(Color.argb(190, 255, 255, 255))
+            setPadding(0, dp(7), 0, 0)
+        }
+        bottomPanel.addView(statusView, matchWrap())
+
+        root.addView(
+            bottomPanel,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        )
+
+        buildMoreMenuControls()
         setContentView(root)
+    }
+
+    private fun cameraPill(
+        label: String,
+        selected: Boolean = false,
+        action: () -> Unit
+    ): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 12f
+        setTextColor(if (selected) Color.rgb(15, 25, 38) else Color.WHITE)
+        background = roundedBackground(
+            if (selected) Color.rgb(157, 199, 255) else Color.argb(155, 36, 36, 36),
+            dp(24)
+        )
+        stateListAnimator = null
+        minHeight = dp(40)
+        minimumHeight = dp(40)
+        minWidth = dp(42)
+        minimumWidth = dp(42)
+        setPadding(dp(10), 0, dp(10), 0)
+        setOnClickListener { action() }
+    }
+
+    private fun roundedBackground(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = radius.toFloat()
+        }
+
+    private fun buildMoreMenuControls() {
+        moreMenuControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+
+        fun addAction(label: String, action: () -> Unit): Button {
+            val item = cameraPill(label) { action() }
+            moreMenuControls.addView(item, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply {
+                setMargins(0, dp(3), 0, dp(3))
+            })
+            return item
+        }
+
+        manualButton = addAction("PRO • ручная экспозиция") { cycleManualPreset() }
+        whiteBalanceButton = addAction("Баланс белого") { cycleWhiteBalance() }
+        rawButton = addAction("RAW / DNG") { captureRawDng() }
+        bracketButton = addAction("HDR • брекетинг 3 кадра") { captureBracket() }
+        burstButton = addAction("Серийная съёмка ×5") { captureBurst() }
+        ultraHdrButton = addAction("Ultra HDR") { toggleUltraHdr() }
+        timerButton = addAction("Таймер") { cycleTimer() }
+        focusButton = addAction("Ручной фокус") { cycleManualFocus() }
+        gridButton = addAction("Сетка третей") { toggleGrid() }
+        levelButton = addAction("Электронный уровень") { toggleLevel() }
+        videoButton = addAction("Начать / остановить видео") { toggleVideoRecording() }
+        addAction("Диагностика Camera2 • экспорт JSON") { exportReport() }
+    }
+
+    private fun showMoreMenu() {
+        val scroll = ScrollView(this).apply {
+            addView(moreMenuControls)
+            isFillViewport = true
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Дополнительные инструменты")
+            .setView(scroll)
+            .setPositiveButton("Готово", null)
+            .show()
+    }
+
+    private fun selectUiMode(mode: String) {
+        if (mode == "MORE") {
+            showMoreMenu()
+            return
+        }
+        selectedUiMode = mode
+        modeButtons.forEach { (key, button) ->
+            val label = when (key) {
+                "NIGHT" -> "Ночь"
+                "PORTRAIT" -> "Портрет"
+                "PHOTO" -> "Фото"
+                "VIDEO" -> "Видео"
+                else -> "Ещё"
+            }
+            button.setTextColor(if (key == selectedUiMode) Color.rgb(15, 25, 38) else Color.WHITE)
+            button.background = roundedBackground(
+                if (key == selectedUiMode) Color.rgb(157, 199, 255) else Color.argb(120, 25, 25, 25),
+                dp(22)
+            )
+            button.text = label
+        }
+
+        selectedExtensionMode = when (mode) {
+            "NIGHT" -> ExtensionMode.NIGHT
+            "PORTRAIT" -> ExtensionMode.BOKEH
+            else -> -1
+        }
+        if (selectedExtensionMode >= 0) {
+            val supported = extensionModesForCurrentCamera().any { it.first == selectedExtensionMode }
+            if (!supported) {
+                selectedExtensionMode = -1
+                toast(if (mode == "NIGHT") "Ночной режим HAL недоступен для этого объектива." else "Портретный режим HAL недоступен.")
+            }
+        }
+        if (mode != "PHOTO") ultraHdrRequested = false
+        if (mode != "VIDEO") {
+            activeRecording?.stop()
+        }
+        refreshShutterStyle()
+        bindSelectedCamera()
+    }
+
+    private fun refreshShutterStyle() {
+        if (!::shutterView.isInitialized) return
+        if (selectedUiMode == "VIDEO") {
+            shutterView.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(235, 65, 65))
+                setStroke(dp(5), Color.WHITE)
+            }
+            shutterView.text = " "
+        } else {
+            shutterView.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke(dp(5), Color.WHITE)
+            }
+        }
+    }
+
+    private fun selectZoomPreset(zoom: Float) {
+        val rear = appCameras.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
+        if (rear.isEmpty()) return
+        if (zoom < 1f) {
+            val ultraWide = rear.minByOrNull { it.focalLengths?.minOrNull() ?: Float.MAX_VALUE }
+            if (ultraWide == null) {
+                toast("Сверхширокий модуль не опубликован прошивкой.")
+                return
+            }
+            selectedIndex = appCameras.indexOf(ultraWide).coerceAtLeast(0)
+            selectedZoomPreset = 0.6f
+            bindSelectedCamera()
+            activeCamera?.cameraControl?.setZoomRatio(1f)
+        } else {
+            val main = rear.maxByOrNull { it.focalLengths?.maxOrNull() ?: Float.MIN_VALUE }
+            if (main != null) {
+                selectedIndex = appCameras.indexOf(main).coerceAtLeast(0)
+                bindSelectedCamera()
+            }
+            selectedZoomPreset = zoom
+            val state = activeCamera?.cameraInfo?.zoomState?.value
+            if (state != null) {
+                if (zoom > state.maxZoomRatio) {
+                    toast("Максимальный зум этой камеры: ${state.maxZoomRatio}×")
+                }
+                activeCamera?.cameraControl?.setZoomRatio(zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio))
+            }
+        }
+        refreshZoomButtons()
+    }
+
+    private fun refreshZoomButtons() {
+        if (zoomButtons.isEmpty()) return
+        val values = listOf(0.6f, 1f, 2f, 5f)
+        zoomButtons.forEachIndexed { index, button ->
+            val selected = values[index] == selectedZoomPreset
+            button.background = roundedBackground(
+                if (selected) Color.rgb(157, 199, 255) else Color.argb(155, 36, 36, 36),
+                dp(22)
+            )
+            button.setTextColor(if (selected) Color.rgb(15, 25, 38) else Color.WHITE)
+        }
+    }
+
+    private fun switchFacing() {
+        val current = appCameras.getOrNull(selectedIndex) ?: return
+        val desiredFacing = if (current.facing == CameraCharacteristics.LENS_FACING_FRONT) {
+            CameraCharacteristics.LENS_FACING_BACK
+        } else {
+            CameraCharacteristics.LENS_FACING_FRONT
+        }
+        val candidate = appCameras.indexOfFirst { it.facing == desiredFacing }
+        if (candidate < 0) {
+            toast("Вторая сторона камеры недоступна через CameraX.")
+            return
+        }
+        selectedIndex = candidate
+        selectedZoomPreset = 1f
+        selectedExtensionMode = -1
+        manualMode = false
+        bindSelectedCamera()
+        refreshZoomButtons()
+    }
+
+    private fun openLatestPhoto() {
+        val uri = latestPhotoUri
+        if (uri == null) {
+            toast("Здесь появится последнее сделанное фото.")
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "image/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (_: Exception) {
+            toast("Не найдено приложение для просмотра фото.")
+        }
     }
 
     private fun toggleGrid() {
