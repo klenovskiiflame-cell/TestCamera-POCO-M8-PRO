@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.DngCreator
 import android.media.Image
@@ -211,7 +212,7 @@ class RawDngCapture(private val context: Context) {
                                                 override fun onCaptureFailed(
                                                     session: CameraCaptureSession,
                                                     request: CaptureRequest,
-                                                    failure: CameraCaptureSession.CaptureFailure
+                                                    failure: CaptureFailure
                                                 ) {
                                                     fail("HAL завершил RAW-съёмку с ошибкой: ${failure.reason}")
                                                 }
