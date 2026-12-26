@@ -1226,9 +1226,10 @@ class MainActivity : ComponentActivity() {
     private fun intArrayJson(v: IntArray?): JSONArray = JSONArray().apply { v?.forEach { put(it) } }
     private fun stringArrayJson(v: List<String>): JSONArray = JSONArray().apply { v.forEach { put(it) } }
 
-    private fun CameraDescriptor.preferredJpegSize(): Size? = when (facing) {
-        CameraCharacteristics.LENS_FACING_FRONT -> Size(3264, 2448)
-        CameraCharacteristics.LENS_FACING_BACK -> Size(4096, 3072)
+    private fun CameraDescriptor.preferredJpegSize(): Size? = when {
+        facing == CameraCharacteristics.LENS_FACING_FRONT -> Size(3264, 2448)
+        facing == CameraCharacteristics.LENS_FACING_BACK &&
+            (focalLengths?.maxOrNull() ?: 0f) >= 3f -> Size(4096, 3072)
         else -> null
     }
 
