@@ -25,6 +25,7 @@ import android.util.Rational
 import android.util.Size
 import android.util.SizeF
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -42,6 +43,7 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -61,6 +63,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * CameraX owns the supported application capture path. Camera2 is used for
@@ -140,6 +143,16 @@ class MainActivity : ComponentActivity() {
         ) startCamera() else cameraPermission.launch(Manifest.permission.CAMERA)
     }
 
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        ) {
+            capturePhoto()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onDestroy() {
         activeRecording?.stop()
         provider?.unbindAll()
@@ -165,6 +178,18 @@ class MainActivity : ComponentActivity() {
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            setOnTouchListener { view, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    val point = meteringPointFactory.createPoint(event.x, event.y)
+                    val action = FocusMeteringAction.Builder(
+                        point,
+                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                    ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                    activeCamera?.cameraControl?.startFocusAndMetering(action)
+                    statusView.text = "Фокусировка и экспозиция по точке касания"
+                    true
+                } else true
+            }
         }
         root.addView(previewView, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
