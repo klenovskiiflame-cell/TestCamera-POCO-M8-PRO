@@ -6,6 +6,7 @@ import android.content.Intent
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.Sensor
@@ -32,6 +33,7 @@ import android.view.Gravity
 import android.graphics.drawable.GradientDrawable
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.ScrollView
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -101,7 +103,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var levelButton: Button
     private lateinit var overlayView: CameraOverlayView
     private lateinit var shutterView: TextView
-    private lateinit var thumbnailButton: TextView
+    private lateinit var thumbnailButton: ImageView
     private lateinit var zoomContainer: LinearLayout
     private lateinit var modeContainer: LinearLayout
     private lateinit var moreMenuControls: LinearLayout
@@ -376,13 +378,14 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(3), dp(12), dp(5))
         }
-        thumbnailButton = TextView(this).apply {
-            text = "▧"
-            textSize = 25f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+        thumbnailButton = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "Последний снимок"
             background = roundedBackground(Color.argb(155, 35, 35, 35), dp(32))
+            clipToOutline = true
             setOnClickListener { openLatestPhoto() }
+            setImageResource(android.R.drawable.ic_menu_gallery)
+            imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
         }
         shutterRow.addView(
             thumbnailButton,
@@ -533,6 +536,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showMoreMenu() {
+        (moreMenuControls.parent as? ViewGroup)?.removeView(moreMenuControls)
         val scroll = ScrollView(this).apply {
             addView(moreMenuControls)
             isFillViewport = true
@@ -670,6 +674,29 @@ class MainActivity : ComponentActivity() {
         manualMode = false
         bindSelectedCamera()
         refreshZoomButtons()
+    }
+
+    private fun updateGalleryThumbnail(uri: Uri) {
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val target = dp(112)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= target &&
+                bounds.outHeight / (sample * 2) >= target
+            ) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
+            if (bitmap != null) {
+                thumbnailButton.setImageDrawable(null)
+                thumbnailButton.setImageBitmap(bitmap)
+                thumbnailButton.imageTintList = null
+            }
+        } catch (_: Exception) {
+            // Keep the gallery placeholder if the media provider cannot decode the thumbnail.
+        }
     }
 
     private fun openLatestPhoto() {
@@ -946,7 +973,7 @@ class MainActivity : ComponentActivity() {
         capture.takePicture(output, uiExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 latestPhotoUri = result.savedUri
-                thumbnailButton.text = "●"
+                result.savedUri?.let { updateGalleryThumbnail(it) }
                 statusView.text = "Сохранено: ${result.savedUri ?: "Pictures/POCO Camera"}"
                 toast("Фото сохранено")
                 refreshLensLabels()
