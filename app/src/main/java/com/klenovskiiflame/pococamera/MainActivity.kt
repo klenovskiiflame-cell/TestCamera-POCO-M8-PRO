@@ -8,6 +8,8 @@ import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -25,6 +27,7 @@ import android.util.Rational
 import android.util.Size
 import android.util.SizeF
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Button
@@ -89,11 +92,31 @@ class MainActivity : ComponentActivity() {
     private lateinit var timerButton: Button
     private lateinit var whiteBalanceButton: Button
     private lateinit var focusButton: Button
+    private lateinit var gridButton: Button
+    private lateinit var levelButton: Button
+    private lateinit var overlayView: CameraOverlayView
 
     private val cameraManager: CameraManager
         get() = getSystemService(CAMERA_SERVICE) as CameraManager
     private val sensorManager: SensorManager
         get() = getSystemService(SENSOR_SERVICE) as SensorManager
+    private val rotationSensor: Sensor? by lazy {
+        sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    }
+    private val rotationMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
+    private var gridEnabled = false
+    private var levelEnabled = false
+    private val rotationListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+            SensorManager.getOrientation(rotationMatrix, orientationAngles)
+            val roll = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
+            if (::overlayView.isInitialized) overlayView.updateRoll(roll)
+        }
+    }
 
     private var provider: ProcessCameraProvider? = null
     private var activeCamera: Camera? = null
@@ -153,6 +176,18 @@ class MainActivity : ComponentActivity() {
         return super.onKeyUp(keyCode, event)
     }
 
+    override fun onResume() {
+        super.onResume()
+        rotationSensor?.let {
+            sensorManager.registerListener(rotationListener, it, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onPause() {
+        sensorManager.unregisterListener(rotationListener)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         activeRecording?.stop()
         provider?.unbindAll()
@@ -191,7 +226,15 @@ class MainActivity : ComponentActivity() {
                 } else true
             }
         }
-        root.addView(previewView, LinearLayout.LayoutParams(
+        val previewContainer = FrameLayout(this)
+        previewContainer.addView(previewView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        overlayView = CameraOverlayView(this)
+        previewContainer.addView(overlayView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        root.addView(previewContainer, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
@@ -248,7 +291,31 @@ class MainActivity : ComponentActivity() {
         utilityRow.addView(videoButton, weightParams(1f))
         root.addView(utilityRow)
 
+        val compositionRow = row()
+        gridButton = button("Сетка: выкл.") { toggleGrid() }
+        compositionRow.addView(gridButton, weightParams(1f))
+        levelButton = button("Уровень: выкл.") { toggleLevel() }
+        compositionRow.addView(levelButton, weightParams(1f))
+        root.addView(compositionRow)
+
         setContentView(root)
+    }
+
+    private fun toggleGrid() {
+        gridEnabled = !gridEnabled
+        overlayView.gridEnabled = gridEnabled
+        gridButton.text = if (gridEnabled) "Сетка: вкл." else "Сетка: выкл."
+    }
+
+    private fun toggleLevel() {
+        levelEnabled = !levelEnabled
+        overlayView.levelEnabled = levelEnabled
+        levelButton.text = if (levelEnabled) {
+            if (rotationSensor != null) "Уровень: вкл." else "Уровень: нет датчика"
+        } else "Уровень: выкл."
+        if (levelEnabled && rotationSensor == null) {
+            toast("На этом устройстве не найден TYPE_ROTATION_VECTOR.")
+        }
     }
 
     private fun startCamera() {
