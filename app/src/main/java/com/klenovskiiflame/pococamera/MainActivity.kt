@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
     private val lensButtons = mutableListOf<Button>()
     private var currentLensOptions: List<LensOption> = emptyList()
     private val modeButtons = linkedMapOf<String, Button>()
+    private var selectedUiMode = "PHOTO"
     private var selectedZoomPreset = 1f
     private var selectedLensBase = 1f
     private var selectedLensKey = "main"
