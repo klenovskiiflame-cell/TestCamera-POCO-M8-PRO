@@ -200,13 +200,13 @@ class MainActivity : ComponentActivity() {
             var raw = Math.toDegrees(
                 atan2(gravityX.toDouble(), -gravityY.toDouble())
             ).toFloat()
-            raw = wrapDegrees(raw)
-            if (raw > 90f) raw -= 180f
-            if (raw < -90f) raw += 180f
+            raw = wrapHorizonAngle(raw)
 
             val previous = filteredRollDegrees
-            val smoothed = if (previous == null) raw
-                else wrapDegrees(previous + 0.22f * wrapDegrees(raw - previous))
+            val smoothed = if (previous == null) raw else {
+                val shortestLineDelta = wrapHorizonAngle(raw - previous)
+                wrapHorizonAngle(previous + 0.22f * shortestLineDelta)
+            }
             filteredRollDegrees = smoothed
             if (::overlayView.isInitialized) overlayView.updateRoll(smoothed)
         }
@@ -2033,10 +2033,11 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
 
-    private fun wrapDegrees(value: Float): Float {
+    /** Normalize an undirected horizon line to its 180-degree period. */
+    private fun wrapHorizonAngle(value: Float): Float {
         var result = value
-        while (result > 180f) result -= 360f
-        while (result < -180f) result += 360f
+        while (result > 90f) result -= 180f
+        while (result < -90f) result += 180f
         return result
     }
 
