@@ -35,7 +35,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.CaptureRequestOptions
-import androidx.camera.core.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.core.Camera
@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
     private val rawDngCapture by lazy { RawDngCapture(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val mainExecutor by lazy { ContextCompat.getMainExecutor(this) }
+    private val uiExecutor by lazy { ContextCompat.getMainExecutor(this) }
 
     private val cameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -241,11 +241,11 @@ class MainActivity : ComponentActivity() {
                         statusView.text = "Camera2 камеры найдены, но CameraX не открыл ни одну."
                         lensView.text = "Экспортируй Camera2 отчёт для диагностики HAL."
                     } else bindSelectedCamera()
-                }, mainExecutor)
+                }, uiExecutor)
             } catch (e: Exception) {
                 statusView.text = "Ошибка запуска: ${e.message ?: e.javaClass.simpleName}"
             }
-        }, mainExecutor)
+        }, uiExecutor)
     }
 
     private fun discoverCameras() {
@@ -457,7 +457,7 @@ class MainActivity : ComponentActivity() {
             contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
         ).build()
         statusView.text = "Съёмка…"
-        capture.takePicture(output, mainExecutor, object : ImageCapture.OnImageSavedCallback {
+        capture.takePicture(output, uiExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 statusView.text = "Сохранено: ${result.savedUri ?: "Pictures/POCO Camera"}"
                 toast("Фото сохранено")
@@ -557,7 +557,7 @@ class MainActivity : ComponentActivity() {
             takeJpeg("HDR_EV_$suffix") {
                 captureBracketFrame(targets, position + 1, originalIndex, evStep)
             }
-        }, mainExecutor)
+        }, uiExecutor)
     }
 
     private fun captureRawDng() {
@@ -573,7 +573,7 @@ class MainActivity : ComponentActivity() {
         imageCapture = null
         statusView.text = "Подготовка RAW/DNG…"
         rawDngCapture.capture(descriptor.id) { success, message ->
-            mainExecutor.execute {
+            uiExecutor.execute {
                 statusView.text = message
                 toast(if (success) "RAW/DNG сохранён" else "RAW/DNG недоступен")
                 rawButton.isEnabled = true
@@ -769,7 +769,7 @@ class MainActivity : ComponentActivity() {
             ).setContentValues(values).build()
             var pending = recorder.prepareRecording(this, output)
             if (withAudio) pending = pending.withAudioEnabled()
-            activeRecording = pending.start(mainExecutor) { event ->
+            activeRecording = pending.start(uiExecutor) { event ->
                 if (event is VideoRecordEvent.Finalize) {
                     activeRecording = null
                     videoCapture = null
