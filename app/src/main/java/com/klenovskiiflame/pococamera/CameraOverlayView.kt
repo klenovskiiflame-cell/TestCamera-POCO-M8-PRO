@@ -73,7 +73,7 @@ class CameraOverlayView(context: Context) : View(context) {
             val cy = h / 2f
             val halfLength = (w * 0.19f).coerceAtMost(180f * resources.displayMetrics.density)
             canvas.save()
-            canvas.rotate(-rollDegrees, cx, cy)
+            canvas.rotate(rollDegrees, cx, cy)
             canvas.drawLine(cx - halfLength, cy, cx + halfLength, cy, levelPaint)
             val markerRadius = 5f * resources.displayMetrics.density
             canvas.drawCircle(cx, cy, markerRadius + 2f * resources.displayMetrics.density, levelCenterPaint)
