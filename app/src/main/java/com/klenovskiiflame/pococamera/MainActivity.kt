@@ -11,6 +11,9 @@ import android.hardware.SensorManager
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.os.Handler
+import android.os.Looper
 import android.hardware.camera2.params.BlackLevelPattern
 import android.net.Uri
 import android.os.Build
@@ -30,6 +33,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.core.ExperimentalCamera2Interop
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -37,6 +45,14 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -60,6 +76,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var evView: TextView
     private lateinit var switchButton: Button
     private lateinit var flashButton: Button
+    private lateinit var featureButton: Button
+    private lateinit var manualButton: Button
+    private lateinit var rawButton: Button
+    private lateinit var bracketButton: Button
+    private lateinit var burstButton: Button
+    private lateinit var ultraHdrButton: Button
+    private lateinit var videoButton: Button
+    private lateinit var timerButton: Button
+    private lateinit var whiteBalanceButton: Button
+    private lateinit var focusButton: Button
 
     private val cameraManager: CameraManager
         get() = getSystemService(CAMERA_SERVICE) as CameraManager
@@ -73,6 +99,20 @@ class MainActivity : ComponentActivity() {
     private var appCameras: List<CameraDescriptor> = emptyList()
     private var selectedIndex = 0
     private var flashOn = false
+    private var extensionsManager: ExtensionsManager? = null
+    private var selectedExtensionMode = -1
+    private var ultraHdrRequested = false
+    private var ultraHdrSupported = false
+    private var manualMode = false
+    private var manualPresetIndex = 0
+    private var whiteBalanceIndex = 0
+    private var focusIndex = 0
+    private var timerSeconds = 0
+    private var timerPending = false
+    private var activeRecording: Recording? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private val rawDngCapture by lazy { RawDngCapture(this) }
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val mainExecutor by lazy { ContextCompat.getMainExecutor(this) }
 
@@ -80,6 +120,11 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) startCamera()
             else statusView.text = "Разрешение CAMERA необходимо для работы приложения."
+        }
+
+    private val audioPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            startVideoRecording(withAudio = granted)
         }
 
     private val reportPicker =
@@ -96,7 +141,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        activeRecording?.stop()
         provider?.unbindAll()
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
