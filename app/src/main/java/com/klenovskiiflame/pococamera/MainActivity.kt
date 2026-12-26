@@ -227,16 +227,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startCamera() {
-        statusView.text = "Инициализация CameraX…"
+        statusView.text = "Инициализация CameraX и расширений HAL…"
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
                 provider = future.get()
-                discoverCameras()
-                if (appCameras.isEmpty()) {
-                    statusView.text = "Camera2 камеры найдены, но CameraX не открыл ни одну."
-                    lensView.text = "Экспортируй Camera2 отчёт для диагностики HAL."
-                } else bindSelectedCamera()
+                val cameraProvider = provider ?: throw IllegalStateException("CameraX provider отсутствует")
+                val extensionFuture = ExtensionsManager.getInstanceAsync(this, cameraProvider)
+                extensionFuture.addListener({
+                    extensionsManager = runCatching { extensionFuture.get() }.getOrNull()
+                    discoverCameras()
+                    if (appCameras.isEmpty()) {
+                        statusView.text = "Camera2 камеры найдены, но CameraX не открыл ни одну."
+                        lensView.text = "Экспортируй Camera2 отчёт для диагностики HAL."
+                    } else bindSelectedCamera()
+                }, mainExecutor)
             } catch (e: Exception) {
                 statusView.text = "Ошибка запуска: ${e.message ?: e.javaClass.simpleName}"
             }
@@ -269,7 +274,13 @@ class MainActivity : ComponentActivity() {
                     rawSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW),
                     cameraXAvailable = id in cameraXIds,
                     physicalCameraIds = physicalIds,
-                    jpegSizes = jpegSizes
+                    jpegSizes = jpegSizes,
+                    manualSensorSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
+                    isoRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE),
+                    exposureTimeRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
+                    minimumFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
+                    availableAwbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(),
+                    depthOutputSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT)
                 )
             }
         } catch (e: CameraAccessException) {
@@ -672,6 +683,12 @@ class MainActivity : ComponentActivity() {
         val rawSupported: Boolean,
         val cameraXAvailable: Boolean,
         val physicalCameraIds: List<String>,
-        val jpegSizes: List<Size>
+        val jpegSizes: List<Size>,
+        val manualSensorSupported: Boolean,
+        val isoRange: Range<Int>?,
+        val exposureTimeRange: Range<Long>?,
+        val minimumFocusDistance: Float,
+        val availableAwbModes: IntArray,
+        val depthOutputSupported: Boolean
     )
 }
