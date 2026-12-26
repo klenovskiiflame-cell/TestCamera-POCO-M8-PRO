@@ -278,6 +278,7 @@ class MainActivity : ComponentActivity() {
                     manualSensorSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
                     isoRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE),
                     exposureTimeRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
+                    maximumFrameDurationNs = c.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION) ?: 0L,
                     minimumFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
                     availableAwbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(),
                     depthOutputSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT),
@@ -618,8 +619,14 @@ class MainActivity : ComponentActivity() {
             descriptor.isoRange.lower, descriptor.isoRange.upper
         )
         val minExposure = descriptor.exposureTimeRange.lower
-        val maxExposure = descriptor.exposureTimeRange.upper
+        val maxExposure = if (descriptor.maximumFrameDurationNs > 0L) {
+            minOf(descriptor.exposureTimeRange.upper, descriptor.maximumFrameDurationNs)
+        } else descriptor.exposureTimeRange.upper
         val exposure = shutterNs[manualPresetIndex].coerceIn(minExposure, maxExposure)
+        val frameDuration = maxOf(exposure, 33_333_333L).let { candidate ->
+            if (descriptor.maximumFrameDurationNs > 0L) candidate.coerceAtMost(descriptor.maximumFrameDurationNs)
+            else candidate
+        }
         try {
             val options = CaptureRequestOptions.Builder()
                 .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
@@ -627,7 +634,7 @@ class MainActivity : ComponentActivity() {
                 .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure)
                 .setCaptureRequestOption(
                     CaptureRequest.SENSOR_FRAME_DURATION,
-                    maxOf(exposure, 33_333_333L)
+                    frameDuration
                 )
                 .build()
             Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
@@ -1181,6 +1188,7 @@ class MainActivity : ComponentActivity() {
         val manualSensorSupported: Boolean,
         val isoRange: Range<Int>?,
         val exposureTimeRange: Range<Long>?,
+        val maximumFrameDurationNs: Long,
         val minimumFocusDistance: Float,
         val availableAwbModes: IntArray,
         val depthOutputSupported: Boolean,
