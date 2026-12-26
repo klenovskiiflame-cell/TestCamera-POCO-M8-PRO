@@ -128,13 +128,18 @@ class MainActivity : ComponentActivity() {
     private var selectedLensBase = 1f
     private var selectedLensKey = "main"
     private var pendingCameraZoomRatio = 1f
+    private var applyZoomAfterBind = false
     private var observedCameraInfo: CameraInfo? = null
     private val zoomStateObserver = Observer<ZoomState> { state ->
-        val requested = pendingCameraZoomRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
-        if (kotlin.math.abs(state.zoomRatio - requested) > 0.015f) {
-            activeCamera?.cameraControl?.setZoomRatio(requested)
+        if (applyZoomAfterBind) {
+            applyZoomAfterBind = false
+            val requested = pendingCameraZoomRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+            if (kotlin.math.abs(state.zoomRatio - requested) > 0.015f) {
+                activeCamera?.cameraControl?.setZoomRatio(requested)
+            }
         }
         updateZoomUi(state)
+        refreshLensSelector()
     }
     private var suppressZoomSlider = false
     private lateinit var scaleGestureDetector: ScaleGestureDetector
@@ -938,6 +943,7 @@ class MainActivity : ComponentActivity() {
     private fun observeZoomState(camera: Camera?) {
         observedCameraInfo?.zoomState?.removeObserver(zoomStateObserver)
         observedCameraInfo = camera?.cameraInfo
+        applyZoomAfterBind = true
         observedCameraInfo?.zoomState?.observe(this, zoomStateObserver)
     }
 
@@ -1194,7 +1200,6 @@ class MainActivity : ComponentActivity() {
             activeCamera = cameraProvider.bindToLifecycle(this, selector, preview, capture)
             observeZoomState(activeCamera)
             imageCapture = capture
-            mainHandler.post { applyCameraZoomRatio(pendingCameraZoomRatio) }
             flashOn = false
             capture.flashMode = ImageCapture.FLASH_MODE_OFF
             applyMaxQualityPipeline()
