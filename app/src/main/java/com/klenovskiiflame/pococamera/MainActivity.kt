@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
     private var touchStartX = 0f
     private var touchStartY = 0f
     private var touchStartAt = 0L
+    private var pinchZoomRatio = 1f
     private var zoomGestureOccurred = false
     private var latestPhotoUri: Uri? = null
 
@@ -304,12 +305,17 @@ class MainActivity : ComponentActivity() {
         scaleGestureDetector = ScaleGestureDetector(
             this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    pinchZoomRatio = activeCamera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+                    zoomGestureOccurred = true
+                    return activeCamera != null
+                }
+
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     val state = activeCamera?.cameraInfo?.zoomState?.value ?: return false
-                    zoomGestureOccurred = true
-                    val next = (state.zoomRatio * detector.scaleFactor)
+                    pinchZoomRatio = (pinchZoomRatio * detector.scaleFactor)
                         .coerceIn(state.minZoomRatio, state.maxZoomRatio)
-                    applyCameraZoomRatio(next)
+                    applyCameraZoomRatio(pinchZoomRatio)
                     return true
                 }
             }
