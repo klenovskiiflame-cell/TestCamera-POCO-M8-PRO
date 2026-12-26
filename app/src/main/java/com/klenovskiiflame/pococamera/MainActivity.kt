@@ -303,9 +303,24 @@ class MainActivity : ComponentActivity() {
         val descriptor = appCameras.getOrNull(selectedIndex) ?: return
         try {
             cameraProvider.unbindAll()
-            val selector = CameraSelector.Builder().addCameraFilter { infos ->
-                infos.filter { Camera2CameraInfo.from(it).cameraId == descriptor.id }
-            }.build()
+            val baseSelector = buildBaseSelector(descriptor)
+            val manager = extensionsManager
+            val selector = if (selectedExtensionMode >= 0 && manager != null &&
+                manager.isExtensionAvailable(baseSelector, selectedExtensionMode)
+            ) {
+                manager.getExtensionEnabledCameraSelector(baseSelector, selectedExtensionMode)
+            } else {
+                selectedExtensionMode = -1
+                baseSelector
+            }
+
+            val ultraFormats = runCatching {
+                ImageCapture.getImageCaptureCapabilities(cameraProvider.getCameraInfo(selector))
+                    .supportedOutputFormats
+            }.getOrDefault(emptyList())
+            ultraHdrSupported = Build.VERSION.SDK_INT >= 34 &&
+                ultraFormats.contains(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+            if (!ultraHdrSupported) ultraHdrRequested = false
 
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -319,6 +334,9 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 captureBuilder.setTargetResolution(preferredSize)
             }
+            if (ultraHdrRequested && ultraHdrSupported && selectedExtensionMode < 0) {
+                captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+            }
 
             val capture = captureBuilder.build()
             activeCamera = cameraProvider.bindToLifecycle(this, selector, preview, capture)
@@ -329,12 +347,67 @@ class MainActivity : ComponentActivity() {
             refreshZoom()
             refreshExposure()
             refreshFlash()
-            statusView.text = "Камера ${descriptor.id} активна • JPEG • максимальное качество"
+            statusView.text = "Камера ${descriptor.id} активна • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}"
+            refreshFeatureLabels()
+            refreshProControlLabels()
         } catch (e: Exception) {
             activeCamera = null
             imageCapture = null
             statusView.text = "Не удалось открыть Camera ID ${descriptor.id}: ${e.message}"
         }
+    }
+
+    private fun buildBaseSelector(descriptor: CameraDescriptor): CameraSelector =
+        CameraSelector.Builder().addCameraFilter { infos ->
+            infos.filter { Camera2CameraInfo.from(it).cameraId == descriptor.id }
+        }.build()
+
+    private fun extensionModesForCurrentCamera(): List<Pair<Int, String>> {
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return listOf(-1 to "обычный")
+        val base = buildBaseSelector(descriptor)
+        val manager = extensionsManager ?: return listOf(-1 to "обычный")
+        val options = mutableListOf(-1 to "обычный")
+        val candidates = listOf(
+            ExtensionMode.AUTO to "AUTO",
+            ExtensionMode.HDR to "HDR",
+            ExtensionMode.NIGHT to "NIGHT",
+            ExtensionMode.BOKEH to "PORTRAIT",
+            ExtensionMode.FACE_RETOUCH to "FACE"
+        )
+        candidates.forEach { (mode, label) ->
+            if (runCatching { manager.isExtensionAvailable(base, mode) }.getOrDefault(false)) {
+                options += mode to label
+            }
+        }
+        return options
+    }
+
+    private fun cycleExtensionMode() {
+        val modes = extensionModesForCurrentCamera()
+        val current = modes.indexOfFirst { it.first == selectedExtensionMode }.coerceAtLeast(0)
+        selectedExtensionMode = modes[(current + 1) % modes.size].first
+        if (selectedExtensionMode >= 0) ultraHdrRequested = false
+        bindSelectedCamera()
+    }
+
+    private fun refreshFeatureLabels() {
+        val current = extensionModesForCurrentCamera().firstOrNull { it.first == selectedExtensionMode }
+        featureButton.text = "Режим: ${current?.second ?: "обычный"}"
+        ultraHdrButton.isEnabled = ultraHdrSupported && selectedExtensionMode < 0
+        ultraHdrButton.text = when {
+            !ultraHdrSupported -> "Ultra HDR: нет"
+            ultraHdrRequested -> "Ultra HDR: вкл."
+            else -> "Ultra HDR: выкл."
+        }
+    }
+
+    private fun toggleUltraHdr() {
+        if (!ultraHdrSupported || selectedExtensionMode >= 0) {
+            toast("Ultra HDR недоступен для текущего объектива или режима.")
+            return
+        }
+        ultraHdrRequested = !ultraHdrRequested
+        bindSelectedCamera()
     }
 
     private fun switchCamera() {
@@ -343,6 +416,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         selectedIndex = (selectedIndex + 1) % appCameras.size
+        selectedExtensionMode = -1
+        ultraHdrRequested = false
         bindSelectedCamera()
     }
 
