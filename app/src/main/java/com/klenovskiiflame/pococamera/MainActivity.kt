@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity() {
         topRow.addView(featureButton, weightParams(1f))
         val gridQuickButton = cameraPill("▦") { toggleGrid() }
         topRow.addView(gridQuickButton, LinearLayout.LayoutParams(dp(48), dp(44)))
-        val settingsButton = cameraPill("☷") { showMoreMenu() }
+        val settingsButton = cameraPill("⚙") { showMoreMenu() }
         topRow.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(44)))
         topPanel.addView(topRow)
 
@@ -706,7 +706,11 @@ class MainActivity : ComponentActivity() {
         }
         selectedIndex = candidate
         selectedZoomPreset = 1f
-        selectedExtensionMode = -1
+        selectedExtensionMode = when (selectedUiMode) {
+            "NIGHT" -> ExtensionMode.NIGHT
+            "PORTRAIT" -> ExtensionMode.BOKEH
+            else -> -1
+        }
         manualMode = false
         bindSelectedCamera()
         refreshZoomButtons()
