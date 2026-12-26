@@ -271,7 +271,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         rotationSensor?.let {
-            sensorManager.registerListener(rotationListener, it, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(rotationListener, it, SensorManager.SENSOR_DELAY_GAME)
         }
     }
 
@@ -283,6 +283,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         activeRecording?.stop()
         provider?.unbindAll()
+        observedCameraInfo?.zoomState?.removeObserver(zoomStateObserver)
+        observedCameraInfo = null
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
