@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
             setOnTouchListener { view, event ->
                 if (event.action == MotionEvent.ACTION_UP) {
-                    val point = view.meteringPointFactory.createPoint(event.x, event.y)
+                    val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
                     val action = FocusMeteringAction.Builder(
                         point,
                         FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
