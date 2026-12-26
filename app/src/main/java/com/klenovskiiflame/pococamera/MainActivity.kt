@@ -35,7 +35,10 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.Surface
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -50,6 +53,8 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
+import androidx.camera.core.ZoomState
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -70,6 +75,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Observer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -77,6 +83,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.atan2
+import kotlin.math.sqrt
 
 /**
  * CameraX owns the supported application capture path. Camera2 is used for
@@ -107,13 +115,33 @@ class MainActivity : ComponentActivity() {
     private lateinit var overlayView: CameraOverlayView
     private lateinit var shutterView: TextView
     private lateinit var thumbnailButton: ImageView
-    private lateinit var zoomContainer: LinearLayout
+    private lateinit var lensContainer: LinearLayout
+    private lateinit var zoomSlider: SeekBar
+    private lateinit var zoomReadout: TextView
     private lateinit var modeContainer: LinearLayout
     private lateinit var moreMenuControls: LinearLayout
     private val zoomButtons = mutableListOf<Button>()
+    private val lensButtons = mutableListOf<Button>()
+    private var currentLensOptions: List<LensOption> = emptyList()
     private val modeButtons = linkedMapOf<String, Button>()
     private var selectedZoomPreset = 1f
-    private var selectedUiMode = "PHOTO"
+    private var selectedLensBase = 1f
+    private var selectedLensKey = "main"
+    private var pendingCameraZoomRatio = 1f
+    private var observedCameraInfo: CameraInfo? = null
+    private val zoomStateObserver = Observer<ZoomState> { state ->
+        val requested = pendingCameraZoomRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        if (kotlin.math.abs(state.zoomRatio - requested) > 0.015f) {
+            activeCamera?.cameraControl?.setZoomRatio(requested)
+        }
+        updateZoomUi(state)
+    }
+    private var suppressZoomSlider = false
+    private lateinit var scaleGestureDetector: ScaleGestureDetector
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private var touchStartAt = 0L
+    private var zoomGestureOccurred = false
     private var latestPhotoUri: Uri? = null
 
     private val cameraManager: CameraManager
@@ -122,19 +150,58 @@ class MainActivity : ComponentActivity() {
         get() = getSystemService(SENSOR_SERVICE) as SensorManager
     private val rotationSensor: Sensor? by lazy {
         sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
     }
     private val rotationMatrix = FloatArray(9)
-    private val orientationAngles = FloatArray(3)
+    private val displayRotationMatrix = FloatArray(9)
+    private var filteredRollDegrees: Float? = null
     private var gridEnabled = false
     private var levelEnabled = false
     private val rotationListener = object : SensorEventListener {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
         override fun onSensorChanged(event: SensorEvent) {
-            if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
+            if (!levelEnabled) return
+            if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR &&
+                event.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR
+            ) return
+
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-            SensorManager.getOrientation(rotationMatrix, orientationAngles)
-            val roll = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
-            if (::overlayView.isInitialized) overlayView.updateRoll(roll)
+            @Suppress("DEPRECATION")
+            val axes = when (windowManager.defaultDisplay.rotation) {
+                Surface.ROTATION_90 ->
+                    SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                Surface.ROTATION_180 ->
+                    SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                Surface.ROTATION_270 ->
+                    SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+            }
+            if (!SensorManager.remapCoordinateSystem(
+                    rotationMatrix, axes.first, axes.second, displayRotationMatrix
+                )
+            ) return
+
+            // R maps display-device coordinates to the world frame. The final
+            // row of Rᵀ is gravity expressed in display coordinates.
+            val gravityX = displayRotationMatrix[6]
+            val gravityY = displayRotationMatrix[7]
+            if (sqrt(gravityX * gravityX + gravityY * gravityY) < 0.18f) return
+
+            // The horizon is perpendicular to projected gravity. Treat the
+            // guide as a 180°-periodic line, then apply a circular low-pass.
+            var raw = Math.toDegrees(
+                atan2(gravityX.toDouble(), -gravityY.toDouble())
+            ).toFloat()
+            raw = wrapDegrees(raw)
+            if (raw > 90f) raw -= 180f
+            if (raw < -90f) raw += 180f
+
+            val previous = filteredRollDegrees
+            val smoothed = if (previous == null) raw
+                else wrapDegrees(previous + 0.22f * wrapDegrees(raw - previous))
+            filteredRollDegrees = smoothed
+            if (::overlayView.isInitialized) overlayView.updateRoll(smoothed)
         }
     }
 
@@ -225,18 +292,52 @@ class MainActivity : ComponentActivity() {
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
-            setOnTouchListener { _, event ->
-                if (event.action == MotionEvent.ACTION_UP) {
-                    val point = meteringPointFactory.createPoint(event.x, event.y)
-                    val action = FocusMeteringAction.Builder(
-                        point,
-                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                    ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
-                    activeCamera?.cameraControl?.startFocusAndMetering(action)
-                    statusView.text = "Фокус и экспозиция зафиксированы по точке касания"
-                    true
-                } else true
+        }
+        scaleGestureDetector = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    val state = activeCamera?.cameraInfo?.zoomState?.value ?: return false
+                    zoomGestureOccurred = true
+                    val next = (state.zoomRatio * detector.scaleFactor)
+                        .coerceIn(state.minZoomRatio, state.maxZoomRatio)
+                    applyCameraZoomRatio(next)
+                    return true
+                }
             }
+        )
+        previewView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchStartX = event.x
+                    touchStartY = event.y
+                    touchStartAt = event.eventTime
+                    zoomGestureOccurred = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> zoomGestureOccurred = true
+            }
+            scaleGestureDetector.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - touchStartX
+                    val dy = event.y - touchStartY
+                    val isTap = !zoomGestureOccurred &&
+                        dx * dx + dy * dy < dp(18) * dp(18) &&
+                        event.eventTime - touchStartAt < 500L
+                    if (isTap) {
+                        val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                        val action = FocusMeteringAction.Builder(
+                            point,
+                            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                        ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                        activeCamera?.cameraControl?.startFocusAndMetering(action)
+                        statusView.text = "Фокус / экспозиция"
+                    }
+                    zoomGestureOccurred = false
+                }
+                MotionEvent.ACTION_CANCEL -> zoomGestureOccurred = false
+            }
+            true
         }
 
         val previewLayer = FrameLayout(this)
@@ -283,7 +384,7 @@ class MainActivity : ComponentActivity() {
         topRow.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(44)))
         topPanel.addView(topRow)
 
-        lensView = text("POCO CAMERA • поиск камер", 12f).apply {
+        lensView = text("POCO CAMERA", 12f).apply {
             gravity = Gravity.CENTER
             setPadding(dp(6), dp(5), dp(6), dp(5))
             setTextColor(Color.WHITE)
@@ -322,25 +423,68 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        zoomContainer = row().apply { gravity = Gravity.CENTER }
-        listOf(0.6f, 1f, 2f, 5f).forEach { zoom ->
-            val label = when (zoom) {
-                0.6f -> "0.6×"
-                1f -> "1×"
-                else -> "${zoom.toInt()}×"
+        lensContainer = row().apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        bottomPanel.addView(
+            lensContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42))
+        )
+
+        val zoomControlRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        zoomReadout = text("1.0×", 14f).apply {
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        zoomControlRow.addView(zoomReadout, LinearLayout.LayoutParams(dp(58), dp(40)))
+        zoomSlider = SeekBar(this).apply {
+            max = 1000
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(157, 199, 255))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser && !suppressZoomSlider) {
+                        setCameraLinearZoom(progress)
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        zoomControlRow.addView(
+            zoomSlider,
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                setMargins(dp(4), 0, dp(4), 0)
             }
-            val chip = cameraPill(label, zoom == selectedZoomPreset) {
+        )
+        bottomPanel.addView(
+            zoomControlRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        )
+
+        val quickZoomRow = row().apply { gravity = Gravity.CENTER }
+        listOf(1f, 2f, 5f).forEach { zoom ->
+            val chip = cameraPill(String.format(Locale.US, "%.0f×", zoom), zoom == 1f) {
                 selectZoomPreset(zoom)
             }
             zoomButtons.add(chip)
-            zoomContainer.addView(
+            quickZoomRow.addView(
                 chip,
-                LinearLayout.LayoutParams(dp(58), dp(42)).apply {
+                LinearLayout.LayoutParams(dp(58), dp(34)).apply {
                     setMargins(dp(4), 0, dp(4), 0)
                 }
             )
         }
-        bottomPanel.addView(zoomContainer)
+        bottomPanel.addView(
+            quickZoomRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
+        )
 
         val modeScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -465,7 +609,6 @@ class MainActivity : ComponentActivity() {
             setTextColor(Color.argb(190, 255, 255, 255))
             setPadding(0, dp(7), 0, 0)
         }
-        bottomPanel.addView(statusView, matchWrap())
 
         root.addView(
             bottomPanel,
@@ -631,62 +774,201 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun selectZoomPreset(zoom: Float) {
-        val rear = appCameras.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
-        if (rear.isEmpty()) return
-        val targetDescriptor = if (zoom < 1f) {
-            if (rear.size < 2) {
-                toast("Сверхширокий модуль не опубликован прошивкой.")
-                return
+    private fun availableLensOptions(): List<LensOption> {
+        val rear = appCameras.mapIndexedNotNull { index, descriptor ->
+            if (descriptor.facing == CameraCharacteristics.LENS_FACING_BACK) index to descriptor else null
+        }
+        if (rear.isEmpty()) return emptyList()
+
+        if (rear.size >= 2) {
+            val widePair = rear.minByOrNull {
+                it.second.focalLengths?.minOrNull() ?: Float.MAX_VALUE
+            } ?: return emptyList()
+            val mainPair = rear.maxByOrNull {
+                it.second.focalLengths?.maxOrNull() ?: Float.MIN_VALUE
+            } ?: return emptyList()
+            val wideFocal = widePair.second.focalLengths?.minOrNull()
+            val mainFocal = mainPair.second.focalLengths?.maxOrNull()
+            if (widePair.first != mainPair.first && wideFocal != null &&
+                mainFocal != null && wideFocal < mainFocal * 0.85f
+            ) {
+                return listOf(
+                    LensOption(widePair.first, "0.6× Сверхширокий", 0.6f, "wide", false),
+                    LensOption(mainPair.first, "1× Основной", 1f, "main", false)
+                )
             }
-            rear.minByOrNull { it.focalLengths?.minOrNull() ?: Float.MAX_VALUE }
-        } else {
-            rear.maxByOrNull { it.focalLengths?.maxOrNull() ?: Float.MIN_VALUE }
-        } ?: return
+        }
 
-        val targetIndex = appCameras.indexOf(targetDescriptor).coerceAtLeast(0)
-        val changedLens = targetIndex != selectedIndex
-        selectedIndex = targetIndex
-        selectedZoomPreset = zoom
+        val onlyRear = rear.singleOrNull()
+        if (onlyRear != null && selectedIndex == onlyRear.first) {
+            val minZoom = activeCamera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1f
+            if (minZoom < 0.95f) {
+                return listOf(
+                    LensOption(onlyRear.first, "0.6× Сверхширокий", 0.6f, "wide", true),
+                    LensOption(onlyRear.first, "1× Основной", 1f, "main", true)
+                )
+            }
+        }
+        val main = rear.maxByOrNull {
+            it.second.focalLengths?.maxOrNull() ?: Float.MIN_VALUE
+        } ?: return emptyList()
+        return listOf(LensOption(main.first, "1× Основной", 1f, "main", false))
+    }
 
-        if (changedLens) {
-            selectedExtensionMode = if (selectedUiMode == "NIGHT") ExtensionMode.NIGHT
-                else if (selectedUiMode == "PORTRAIT") ExtensionMode.BOKEH else -1
+    private fun refreshLensSelector() {
+        if (!::lensContainer.isInitialized) return
+        val current = appCameras.getOrNull(selectedIndex)
+        if (current?.facing != CameraCharacteristics.LENS_FACING_BACK) {
+            lensContainer.visibility = android.view.View.GONE
+            return
+        }
+        lensContainer.visibility = android.view.View.VISIBLE
+        val options = availableLensOptions()
+        if (options != currentLensOptions) {
+            lensContainer.removeAllViews()
+            lensButtons.clear()
+            currentLensOptions = options
+            val caption = text("ОБЪЕКТИВ", 9f).apply {
+                setTextColor(Color.argb(190, 255, 255, 255))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            lensContainer.addView(
+                caption,
+                LinearLayout.LayoutParams(dp(62), dp(38)).apply {
+                    setMargins(0, 0, dp(3), 0)
+                }
+            )
+            options.forEach { option ->
+                val chip = cameraPill(option.label, false) {
+                    selectLensOption(option)
+                }
+                lensButtons.add(chip)
+                lensContainer.addView(
+                    chip,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                        setMargins(dp(3), 0, dp(3), 0)
+                    }
+                )
+            }
+        }
+        refreshLensButtonStates()
+    }
+
+    private fun refreshLensButtonStates() {
+        if (lensButtons.size != currentLensOptions.size) return
+        currentLensOptions.forEachIndexed { index, option ->
+            val selected = selectedLensKey == option.key &&
+                selectedIndex == option.cameraIndex
+            val button = lensButtons[index]
+            button.background = roundedBackground(
+                if (selected) Color.rgb(157, 199, 255) else Color.argb(155, 36, 36, 36),
+                dp(20)
+            )
+            button.setTextColor(if (selected) Color.rgb(15, 25, 38) else Color.WHITE)
+        }
+    }
+
+    private fun selectLensOption(option: LensOption) {
+        val changedCamera = option.cameraIndex != selectedIndex
+        selectedLensKey = option.key
+        selectedLensBase = if (option.logical) 1f else option.equivalentZoom
+        pendingCameraZoomRatio = if (option.logical) option.equivalentZoom else 1f
+        if (changedCamera) {
+            selectedIndex = option.cameraIndex
             bindSelectedCamera()
-            mainHandler.postDelayed({
-                applyZoomPresetToCurrentCamera(zoom)
-            }, 180L)
         } else {
-            applyZoomPresetToCurrentCamera(zoom)
+            applyCameraZoomRatio(pendingCameraZoomRatio)
+            refreshLensSelector()
         }
         refreshZoomButtons()
     }
 
-    private fun applyZoomPresetToCurrentCamera(zoom: Float) {
-        val state = activeCamera?.cameraInfo?.zoomState?.value
-        if (state == null) {
-            mainHandler.postDelayed({
-                val retry = activeCamera?.cameraInfo?.zoomState?.value ?: return@postDelayed
-                val ratio = if (zoom < 1f) 1f else zoom.coerceIn(retry.minZoomRatio, retry.maxZoomRatio)
-                activeCamera?.cameraControl?.setZoomRatio(ratio)
-            }, 120L)
+    private fun selectZoomPreset(zoom: Float) {
+        val current = appCameras.getOrNull(selectedIndex)
+        if (current?.facing == CameraCharacteristics.LENS_FACING_FRONT) {
+            applyCameraZoomRatio(zoom)
             return
         }
-        val ratio = if (zoom < 1f) 1f else zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio)
-        if (zoom > state.maxZoomRatio) {
-            toast("Максимальный зум этой камеры: ${state.maxZoomRatio}×")
+
+        if (zoom < 0.9f) {
+            val wide = availableLensOptions().firstOrNull { it.key == "wide" }
+            if (wide == null) {
+                toast("Сверхширокий модуль не опубликован прошивкой.")
+                return
+            }
+            selectLensOption(wide)
+            return
         }
-        activeCamera?.cameraControl?.setZoomRatio(ratio)
+
+        val main = availableLensOptions().firstOrNull { it.key == "main" }
+        if (main != null) {
+            val changed = main.cameraIndex != selectedIndex
+            selectedLensKey = "main"
+            selectedIndex = main.cameraIndex
+            selectedLensBase = 1f
+            pendingCameraZoomRatio = zoom
+            if (changed) bindSelectedCamera() else applyCameraZoomRatio(zoom)
+        } else {
+            applyCameraZoomRatio(zoom)
+        }
+        refreshLensSelector()
+        refreshZoomButtons()
+    }
+
+    private fun applyZoomPresetToCurrentCamera(zoom: Float) {
+        applyCameraZoomRatio(zoom)
+    }
+
+    private fun applyCameraZoomRatio(requestedRatio: Float) {
+        val active = activeCamera ?: return
+        val state = active.cameraInfo.zoomState.value
+        if (state == null) {
+            pendingCameraZoomRatio = requestedRatio
+            return
+        }
+        val ratio = requestedRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        pendingCameraZoomRatio = ratio
+        active.cameraControl.setZoomRatio(ratio)
+        if (requestedRatio > state.maxZoomRatio + 0.01f) {
+            toast("Максимум для этого модуля: " +
+                String.format(Locale.US, "%.1f×", state.maxZoomRatio * selectedLensBase))
+        }
+    }
+
+    private fun observeZoomState(camera: Camera?) {
+        observedCameraInfo?.zoomState?.removeObserver(zoomStateObserver)
+        observedCameraInfo = camera?.cameraInfo
+        observedCameraInfo?.zoomState?.observe(this, zoomStateObserver)
+    }
+
+    private fun updateZoomUi(state: ZoomState) {
+        if (!::zoomSlider.isInitialized || !::zoomReadout.isInitialized) return
+        pendingCameraZoomRatio = state.zoomRatio
+        val effectiveZoom = selectedLensBase * state.zoomRatio
+        selectedZoomPreset = effectiveZoom
+        zoomReadout.text = String.format(Locale.US, "%.1f×", effectiveZoom)
+        suppressZoomSlider = true
+        zoomSlider.progress = (state.linearZoom * zoomSlider.max)
+            .toInt().coerceIn(0, zoomSlider.max)
+        suppressZoomSlider = false
+        refreshZoomButtons()
+        refreshLensButtonStates()
+    }
+
+    private fun setCameraLinearZoom(progress: Int) {
+        activeCamera?.cameraControl?.setLinearZoom(
+            progress.coerceIn(0, 1000) / 1000f
+        )
     }
 
     private fun refreshZoomButtons() {
         if (zoomButtons.isEmpty()) return
-        val values = listOf(0.6f, 1f, 2f, 5f)
+        val values = listOf(1f, 2f, 5f)
         zoomButtons.forEachIndexed { index, button ->
-            val selected = values[index] == selectedZoomPreset
+            val selected = kotlin.math.abs(selectedZoomPreset - values[index]) < 0.08f
             button.background = roundedBackground(
                 if (selected) Color.rgb(157, 199, 255) else Color.argb(155, 36, 36, 36),
-                dp(22)
+                dp(18)
             )
             button.setTextColor(if (selected) Color.rgb(15, 25, 38) else Color.WHITE)
         }
@@ -699,12 +981,24 @@ class MainActivity : ComponentActivity() {
         } else {
             CameraCharacteristics.LENS_FACING_FRONT
         }
-        val candidate = appCameras.indexOfFirst { it.facing == desiredFacing }
-        if (candidate < 0) {
+        val candidates = appCameras.mapIndexedNotNull { index, descriptor ->
+            if (descriptor.facing == desiredFacing) index to descriptor else null
+        }
+        val candidate = if (desiredFacing == CameraCharacteristics.LENS_FACING_BACK) {
+            candidates.maxByOrNull {
+                it.second.focalLengths?.maxOrNull() ?: Float.MIN_VALUE
+            }?.first
+        } else {
+            candidates.firstOrNull()?.first
+        }
+        if (candidate == null) {
             toast("Вторая сторона камеры недоступна через CameraX.")
             return
         }
         selectedIndex = candidate
+        selectedLensBase = 1f
+        selectedLensKey = if (desiredFacing == CameraCharacteristics.LENS_FACING_FRONT) "front" else "main"
+        pendingCameraZoomRatio = 1f
         selectedZoomPreset = 1f
         selectedExtensionMode = when (selectedUiMode) {
             "NIGHT" -> ExtensionMode.NIGHT
@@ -714,6 +1008,7 @@ class MainActivity : ComponentActivity() {
         manualMode = false
         bindSelectedCamera()
         refreshZoomButtons()
+        refreshLensSelector()
     }
 
     private fun updateGalleryThumbnail(uri: Uri) {
@@ -763,12 +1058,17 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleLevel() {
         levelEnabled = !levelEnabled
+        filteredRollDegrees = null
         overlayView.levelEnabled = levelEnabled
-        levelButton.text = if (levelEnabled) {
-            if (rotationSensor != null) "Уровень: вкл." else "Уровень: нет датчика"
-        } else "Уровень: выкл."
+        levelButton.text = when {
+            !levelEnabled -> "Уровень: выкл."
+            rotationSensor != null -> "Уровень: вкл."
+            else -> "Уровень: нет датчика"
+        }
         if (levelEnabled && rotationSensor == null) {
-            toast("На этом устройстве не найден TYPE_ROTATION_VECTOR.")
+            toast("Не найден датчик ориентации устройства.")
+        } else if (levelEnabled) {
+            toast("Уровень включён • держите телефон в рабочем положении камеры.")
         }
     }
 
@@ -892,7 +1192,9 @@ class MainActivity : ComponentActivity() {
 
             val capture = captureBuilder.build()
             activeCamera = cameraProvider.bindToLifecycle(this, selector, preview, capture)
+            observeZoomState(activeCamera)
             imageCapture = capture
+            mainHandler.post { applyCameraZoomRatio(pendingCameraZoomRatio) }
             flashOn = false
             capture.flashMode = ImageCapture.FLASH_MODE_OFF
             applyMaxQualityPipeline()
@@ -904,6 +1206,7 @@ class MainActivity : ComponentActivity() {
             refreshFeatureLabels()
             refreshShutterStyle()
             refreshZoomButtons()
+            refreshLensSelector()
             statusView.text = "Готово • ${descriptor.friendlyName()} • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}"
         } catch (e: Exception) {
             activeCamera = null
@@ -966,17 +1269,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun switchCamera() {
-        if (appCameras.size < 2) {
-            toast("CameraX видит только один доступный модуль.")
-            return
-        }
-        selectedIndex = (selectedIndex + 1) % appCameras.size
-        selectedExtensionMode = -1
-        ultraHdrRequested = false
-        manualMode = false
-        manualPresetIndex = 0
-        focusIndex = 0
-        bindSelectedCamera()
+        switchFacing()
     }
 
     private fun capturePhoto() {
@@ -1446,7 +1739,8 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshZoom() {
         val state = activeCamera?.cameraInfo?.zoomState?.value
-        zoomView.text = state?.let { String.format(Locale.US, "%.1f×", it.zoomRatio) } ?: "—"
+        if (state != null) updateZoomUi(state)
+        refreshLensSelector()
     }
 
     private fun changeExposure(delta: Int) {
@@ -1480,13 +1774,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshLensLabels() {
-        val d = appCameras.getOrNull(selectedIndex) ?: return
-        val focal = d.focalLengths?.joinToString("/") { String.format(Locale.US, "%.1f", it) }
-            ?.takeIf { it.isNotBlank() }?.let { " • $it мм" } ?: ""
-        val actual = imageCapture?.resolutionInfo?.resolution
-        val resolution = actual?.let { "\\nФото ${it.width}×${it.height}" } ?: ""
-        val pref = d.preferredJpegSize()?.let { "\\nЦель ${it.width}×${it.height}" } ?: ""
-        lensView.text = "${d.friendlyName()} • ID ${d.id}$focal$resolution$pref"
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        lensView.text = when (descriptor.facing) {
+            CameraCharacteristics.LENS_FACING_FRONT -> "ФРОНТАЛЬНАЯ КАМЕРА"
+            else -> if (selectedLensKey == "wide") "СВЕРХШИРОКИЙ МОДУЛЬ"
+                else "ОСНОВНАЯ КАМЕРА"
+        }
         switchButton.contentDescription = "Переключить переднюю и заднюю камеру"
     }
 
@@ -1725,6 +2018,21 @@ class MainActivity : ComponentActivity() {
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+
+    private fun wrapDegrees(value: Float): Float {
+        var result = value
+        while (result > 180f) result -= 360f
+        while (result < -180f) result += 360f
+        return result
+    }
+
+    private data class LensOption(
+        val cameraIndex: Int,
+        val label: String,
+        val equivalentZoom: Float,
+        val key: String,
+        val logical: Boolean
+    )
 
     private data class CameraDescriptor(
         val id: String,
