@@ -608,6 +608,10 @@ class MainActivity : ComponentActivity() {
         val rear = appCameras.filter { it.facing == CameraCharacteristics.LENS_FACING_BACK }
         if (rear.isEmpty()) return
         if (zoom < 1f) {
+            if (rear.size < 2) {
+                toast("Сверхширокий модуль не опубликован прошивкой.")
+                return
+            }
             val ultraWide = rear.minByOrNull { it.focalLengths?.minOrNull() ?: Float.MAX_VALUE }
             if (ultraWide == null) {
                 toast("Сверхширокий модуль не опубликован прошивкой.")
@@ -831,9 +835,9 @@ class MainActivity : ComponentActivity() {
             refreshFlash()
             refreshProControlLabels()
             refreshFeatureLabels()
-            statusView.text = "Камера ${descriptor.id} активна • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}"
-            refreshFeatureLabels()
-            refreshProControlLabels()
+            refreshShutterStyle()
+            refreshZoomButtons()
+            statusView.text = "Готово • ${descriptor.friendlyName()} • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}
         } catch (e: Exception) {
             activeCamera = null
             imageCapture = null
@@ -876,7 +880,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshFeatureLabels() {
         val current = extensionModesForCurrentCamera().firstOrNull { it.first == selectedExtensionMode }
-        featureButton.text = "Режим: ${current?.second ?: "обычный"}"
+        featureButton.text = current?.second ?: "HDR+"
         ultraHdrButton.isEnabled = ultraHdrSupported && selectedExtensionMode < 0
         ultraHdrButton.text = when {
             !ultraHdrSupported -> "Ultra HDR: нет"
@@ -941,6 +945,8 @@ class MainActivity : ComponentActivity() {
         statusView.text = "Съёмка…"
         capture.takePicture(output, uiExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                latestPhotoUri = result.savedUri
+                thumbnailButton.text = "●"
                 statusView.text = "Сохранено: ${result.savedUri ?: "Pictures/POCO Camera"}"
                 toast("Фото сохранено")
                 refreshLensLabels()
