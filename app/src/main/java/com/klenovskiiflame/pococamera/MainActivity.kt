@@ -579,6 +579,15 @@ class MainActivity : ComponentActivity() {
             val supported = extensionModesForCurrentCamera().any { it.first == selectedExtensionMode }
             if (!supported) {
                 selectedExtensionMode = -1
+                selectedUiMode = "PHOTO"
+                modeButtons.forEach { (key, button) ->
+                    val chosen = key == selectedUiMode
+                    button.background = roundedBackground(
+                        if (chosen) Color.rgb(157, 199, 255) else Color.argb(120, 25, 25, 25),
+                        dp(22)
+                    )
+                    button.setTextColor(if (chosen) Color.rgb(15, 25, 38) else Color.WHITE)
+                }
                 toast(if (mode == "NIGHT") "Ночной режим HAL недоступен для этого объектива." else "Портретный режим HAL недоступен.")
             }
         }
@@ -1308,7 +1317,8 @@ class MainActivity : ComponentActivity() {
                     activeRecording = null
                     videoCapture = null
                     videoButton.isEnabled = true
-                    videoButton.text = "Видео 4K"
+                    videoButton.text = "Начать / остановить видео"
+                    shutterView.text = " "
                     statusView.text = if (event.hasError()) {
                         "Ошибка записи видео: ${event.error}"
                     } else {
@@ -1317,8 +1327,9 @@ class MainActivity : ComponentActivity() {
                     bindSelectedCamera()
                 }
             }
-            videoButton.text = "СТОП видео"
+            videoButton.text = "Остановить видео"
             videoButton.isEnabled = true
+            shutterView.text = "■"
             statusView.text = if (withAudio) "Запись видео с аудио" else "Запись видео без аудио"
         } catch (e: Exception) {
             videoCapture = null
@@ -1445,7 +1456,7 @@ class MainActivity : ComponentActivity() {
         val resolution = actual?.let { "\\nФото ${it.width}×${it.height}" } ?: ""
         val pref = d.preferredJpegSize()?.let { "\\nЦель ${it.width}×${it.height}" } ?: ""
         lensView.text = "${d.friendlyName()} • ID ${d.id}$focal$resolution$pref"
-        switchButton.text = "Объектив ${selectedIndex + 1}/${appCameras.size} ↻"
+        switchButton.contentDescription = "Переключить переднюю и заднюю камеру"
     }
 
     private fun exportReport() {
