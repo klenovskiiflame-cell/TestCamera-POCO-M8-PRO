@@ -601,15 +601,19 @@ class MainActivity : ComponentActivity() {
         if (!manualMode) {
             manualMode = true
             manualPresetIndex = 0
-        } else if (manualPresetIndex >= 3) {
+        } else if (manualPresetIndex >= 9) {
             resetManualMode()
             statusView.text = "Автоэкспозиция включена."
             return
         } else {
             manualPresetIndex++
         }
-        val isoPresets = listOf(100, 200, 400, 800)
-        val shutterNs = listOf(8_000_000L, 16_666_667L, 33_333_333L, 66_666_667L)
+        val isoPresets = listOf(100, 100, 200, 200, 400, 400, 800, 800, 1600, 3200)
+        val shutterNs = listOf(
+            8_000_000L, 16_666_667L, 33_333_333L, 66_666_667L,
+            125_000_000L, 250_000_000L, 500_000_000L,
+            1_000_000_000L, 2_000_000_000L, 4_000_000_000L
+        )
         val iso = isoPresets[manualPresetIndex].coerceIn(
             descriptor.isoRange.lower, descriptor.isoRange.upper
         )
@@ -621,10 +625,19 @@ class MainActivity : ComponentActivity() {
                 .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                 .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
                 .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure)
+                .setCaptureRequestOption(
+                    CaptureRequest.SENSOR_FRAME_DURATION,
+                    maxOf(exposure, 33_333_333L)
+                )
                 .build()
             Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
+            val shutterLabel = if (exposure >= 1_000_000_000L) {
+                String.format(Locale.US, "%.1fс", exposure / 1_000_000_000.0)
+            } else {
+                "1/${(1_000_000_000.0 / exposure).toInt()}"
+            }
             manualButton.text = "PRO: ISO $iso"
-            statusView.text = "Ручной режим • ISO $iso • 1/${(1_000_000_000.0 / exposure).toInt()} c"
+            statusView.text = "Ручной режим • ISO $iso • $shutterLabel"
         } catch (e: Exception) {
             manualMode = false
             manualButton.text = "PRO: авто"
