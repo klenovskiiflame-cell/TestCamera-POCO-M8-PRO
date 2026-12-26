@@ -5,23 +5,31 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
+import kotlin.math.abs
 
 /**
- * Lightweight composition overlay. It draws no pixels into the captured image.
+ * Viewfinder-only composition aids. Nothing drawn here is written into a photo.
  */
 class CameraOverlayView(context: Context) : View(context) {
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        alpha = 115
+        alpha = 88
         strokeWidth = resources.displayMetrics.density
         style = Paint.Style.STROKE
     }
 
     private val levelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(80, 220, 180)
-        strokeWidth = 2.0f * resources.displayMetrics.density
+        color = Color.rgb(255, 190, 70)
+        strokeWidth = 2.2f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
         style = Paint.Style.STROKE
+    }
+
+    private val levelCenterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        strokeWidth = 2f * resources.displayMetrics.density
+        style = Paint.Style.FILL
     }
 
     var gridEnabled: Boolean = false
@@ -39,7 +47,12 @@ class CameraOverlayView(context: Context) : View(context) {
     private var rollDegrees = 0f
 
     fun updateRoll(degrees: Float) {
-        rollDegrees = degrees.coerceIn(-180f, 180f)
+        var normalized = degrees
+        while (normalized > 90f) normalized -= 180f
+        while (normalized < -90f) normalized += 180f
+        rollDegrees = normalized
+        levelPaint.color = if (abs(normalized) <= 1.2f) Color.rgb(72, 224, 154)
+            else Color.rgb(255, 190, 70)
         if (levelEnabled) invalidate()
     }
 
@@ -56,17 +69,15 @@ class CameraOverlayView(context: Context) : View(context) {
         }
 
         if (levelEnabled) {
+            val cx = w / 2f
+            val cy = h / 2f
+            val halfLength = (w * 0.19f).coerceAtMost(180f * resources.displayMetrics.density)
             canvas.save()
-            canvas.rotate(-rollDegrees, w / 2f, h / 2f)
-            val halfLength = w * 0.22f
-            canvas.drawLine(
-                w / 2f - halfLength,
-                h / 2f,
-                w / 2f + halfLength,
-                h / 2f,
-                levelPaint
-            )
-            canvas.drawCircle(w / 2f, h / 2f, 5f * resources.displayMetrics.density, levelPaint)
+            canvas.rotate(-rollDegrees, cx, cy)
+            canvas.drawLine(cx - halfLength, cy, cx + halfLength, cy, levelPaint)
+            val markerRadius = 5f * resources.displayMetrics.density
+            canvas.drawCircle(cx, cy, markerRadius + 2f * resources.displayMetrics.density, levelCenterPaint)
+            canvas.drawCircle(cx, cy, markerRadius, levelPaint)
             canvas.restore()
         }
     }
