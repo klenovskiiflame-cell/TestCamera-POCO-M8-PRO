@@ -1,24 +1,44 @@
 # POCO Camera Lab
 
-Independent Android camera app for POCO M8 Pro 5G (device family codename: flourite).
+An independent Android camera app for POCO M8 Pro 5G (device family codename: `flourite`), built around CameraX and Camera2. The app probes the current firmware at runtime and only offers camera features the selected module advertises.
 
-## Alpha 0.1.0
+## Current alpha
 
-- CameraX preview and JPEG photo capture.
-- Selectable Camera2 camera IDs supported by CameraX.
-- Per-lens still resolution preference: rear 4096x3072, front 3264x2448, with closest-supported fallback.
-- Zoom, exposure compensation and flash controls when exposed by HAL.
-- Camera2 JSON diagnostics: sensor arrays, active/pre-correction arrays, CFA/black/white levels, focal lengths, apertures, ISO/shutter ranges, stabilization, capabilities, all exposed characteristic keys, JPEG/RAW output sizes and physical-camera relationships.
-- Android SensorManager inventory including gyroscope and accelerometer.
-- GitHub Actions workflow builds and uploads a debug APK.
+- Camera preview, JPEG 100, selected-lens switching and per-lens resolution targets from the supplied BSG profile (rear 4096×3072, front 3264×2448; actual result is shown).
+- CameraX Extensions detection for OEM Auto, HDR, Night, Bokeh/Portrait and Face Retouch.
+- Ultra HDR JPEG when Android 14+ and the active camera report support.
+- RAW_SENSOR capture to DNG through Android `DngCreator`, where the selected camera advertises RAW.
+- Camera2 manual ISO/exposure presets, including long-shutter values up to 4 s, clamped to the sensor's reported ISO, exposure-time and frame-duration ranges.
+- Manual focus steps for modules that report a non-zero minimum focus distance.
+- White-balance mode selection from the camera's advertised AWB modes.
+- HAL high-quality noise reduction, edge processing, hot-pixel processing, shading and OIS where supported.
+- Three-exposure bracket saved as separate files, plus five-frame burst and 3/10-second self timer.
+- Video recording with UHD/4K quality first and automatic CameraX fallback to lower supported qualities; audio is requested separately.
+- JSON diagnostics for all readable Camera2 characteristics, JPEG/RAW output sizes, logical/physical camera relationships, stabilization and Android SensorManager sensors.
+
+## What this app does not claim
+
+This is not BSG's APK and does not include Google's closed-source HDR+ merge, Night Sight stacker, Pecan, BSG Spatial Bayer/RGB merge, or proprietary sensor noise-model calibration. OEM CameraX Night/HDR/Bokeh modes are used when the phone exposes them. The exposure bracket saves source frames; it is not falsely labelled as a merged HDR image.
+
+Astrophotography stacking, Super Res Zoom, panorama stitching, motion photos, action-pan blur and a custom multi-frame motion-aligned RAW merge are not yet implemented. Those require additional tested processing/registration pipelines and must not be simulated by merely adding buttons.
 
 ## Build
 
-Open in Android Studio with JDK 17 and Android SDK 36, or run `gradle :app:assembleDebug`.
-The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+Open the project in Android Studio with JDK 17 and Android SDK Platform 36, or run:
 
-## Important
+    gradle :app:assembleDebug
 
-This is an original camera application. It does not redistribute BSG's APK or Google's proprietary HDR+ implementation. Multi-frame HDR+, Night Sight, RAW/DNG and video are not included in this alpha. Camera2 metadata describes the installed firmware's exposed capabilities; physical sensor models must be mapped using the device's exact SKU and firmware.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds and uploads the debug APK on pushes to `main`.
 
-See [docs/DEVICE_SENSORS.md](docs/DEVICE_SENSORS.md) and [docs/BSG_CONFIG_ANALYSIS.md](docs/BSG_CONFIG_ANALYSIS.md).
+## Device calibration workflow
+
+1. Install the debug APK on the physical POCO M8 Pro 5G.
+2. Grant camera permission (and microphone permission only when recording audio).
+3. Confirm that rear main, rear ultra-wide and front modules are selectable.
+4. Export the **Camera2 отчёт** JSON from the phone.
+5. Use that report to map public Camera2 IDs to sensors, confirm RAW/JPEG dimensions, manual controls, extension support and sensor availability on the exact HyperOS build.
+
+See:
+- [Device sensor research](docs/DEVICE_SENSORS.md)
+- [BSG config analysis](docs/BSG_CONFIG_ANALYSIS.md)
+- [Feature compatibility matrix](docs/FEATURE_MATRIX.md)
