@@ -422,13 +422,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun capturePhoto() {
-        val capture = imageCapture ?: run {
-            toast("Камера ещё не готова.")
+        if (timerSeconds > 0) {
+            if (timerPending) return
+            timerPending = true
+            val delay = timerSeconds
+            statusView.text = "Таймер: $delay сек."
+            mainHandler.postDelayed({
+                timerPending = false
+                takeJpeg("POCO")
+            }, delay * 1000L)
             return
         }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        takeJpeg("POCO")
+    }
+
+    private fun takeJpeg(prefix: String, onFinished: () -> Unit = {}) {
+        val capture = imageCapture ?: run {
+            toast("Камера ещё не готова.")
+            onFinished()
+            return
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "POCO_$stamp.jpg")
+            put(MediaStore.Images.Media.DISPLAY_NAME, "${prefix}_$stamp.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/POCO Camera")
         }
@@ -441,12 +457,330 @@ class MainActivity : ComponentActivity() {
                 statusView.text = "Сохранено: ${result.savedUri ?: "Pictures/POCO Camera"}"
                 toast("Фото сохранено")
                 refreshLensLabels()
+                onFinished()
             }
             override fun onError(error: ImageCaptureException) {
                 statusView.text = "Ошибка съёмки: ${error.message}"
                 toast("Не удалось сохранить фото")
+                onFinished()
             }
         })
+    }
+
+    private fun cycleTimer() {
+        timerSeconds = when (timerSeconds) {
+            0 -> 3
+            3 -> 10
+            else -> 0
+        }
+        timerButton.text = when (timerSeconds) {
+            0 -> "Таймер: выкл."
+            else -> "Таймер: ${timerSeconds}с"
+        }
+    }
+
+    private fun captureBurst() {
+        if (imageCapture == null) {
+            toast("Камера ещё не готова.")
+            return
+        }
+        if (manualMode) {
+            toast("Для серии временно отключи ручную выдержку/ISO.")
+            return
+        }
+        burstButton.isEnabled = false
+        captureBurstFrame(1)
+    }
+
+    private fun captureBurstFrame(index: Int) {
+        if (index > 5) {
+            burstButton.isEnabled = true
+            statusView.text = "Серия из 5 кадров сохранена."
+            return
+        }
+        takeJpeg("BURST_$index") {
+            if (index == 5) {
+                burstButton.isEnabled = true
+                statusView.text = "Серия из 5 кадров завершена."
+            } else {
+                mainHandler.postDelayed({ captureBurstFrame(index + 1) }, 100L)
+            }
+        }
+    }
+
+    private fun captureBracket() {
+        val active = activeCamera ?: return
+        if (manualMode) {
+            toast("HDR-брекетинг использует автоэкспозицию. Отключи PRO.")
+            return
+        }
+        val state = active.cameraInfo.exposureState
+        val range = state.exposureCompensationRange
+        val step = state.exposureCompensationStep.toFloat()
+        if (range.lower == range.upper || step <= 0f) {
+            toast("HAL не предоставляет брекетинг экспозиции.")
+            return
+        }
+        val offset = kotlin.math.ceil(1.0 / step).toInt().coerceAtLeast(1)
+        val base = state.exposureCompensationIndex
+        val targets = listOf(
+            (base - offset).coerceIn(range.lower, range.upper),
+            base.coerceIn(range.lower, range.upper),
+            (base + offset).coerceIn(range.lower, range.upper)
+        ).distinct()
+        bracketButton.isEnabled = false
+        captureBracketFrame(targets, 0, base, step)
+    }
+
+    private fun captureBracketFrame(
+        targets: List<Int>,
+        position: Int,
+        originalIndex: Int,
+        evStep: Float
+    ) {
+        val active = activeCamera
+        if (active == null || position >= targets.size) {
+            active?.cameraControl?.setExposureCompensationIndex(originalIndex)
+            bracketButton.isEnabled = true
+            statusView.text = "HDR-брекетинг завершён: ${targets.size} экспозиции. Кадры сохранены отдельно."
+            return
+        }
+        val index = targets[position]
+        active.cameraControl.setExposureCompensationIndex(index).addListener({
+            val ev = index * evStep
+            val suffix = String.format(Locale.US, "%s%.1f", if (ev >= 0) "P" else "M", kotlin.math.abs(ev))
+            takeJpeg("HDR_EV_$suffix") {
+                captureBracketFrame(targets, position + 1, originalIndex, evStep)
+            }
+        }, mainExecutor)
+    }
+
+    private fun captureRawDng() {
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        if (!descriptor.rawSupported) {
+            toast("Этот Camera ID не объявляет RAW_SENSOR.")
+            return
+        }
+        val cameraProvider = provider ?: return
+        rawButton.isEnabled = false
+        cameraProvider.unbindAll()
+        activeCamera = null
+        imageCapture = null
+        statusView.text = "Подготовка RAW/DNG…"
+        rawDngCapture.capture(descriptor.id) { success, message ->
+            mainExecutor.execute {
+                statusView.text = message
+                toast(if (success) "RAW/DNG сохранён" else "RAW/DNG недоступен")
+                rawButton.isEnabled = true
+                bindSelectedCamera()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun cycleManualPreset() {
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        val active = activeCamera ?: return
+        if (!descriptor.manualSensorSupported || descriptor.isoRange == null ||
+            descriptor.exposureTimeRange == null
+        ) {
+            toast("HAL не объявляет MANUAL_SENSOR для этого модуля.")
+            return
+        }
+        manualMode = true
+        manualPresetIndex = (manualPresetIndex + 1) % 4
+        val isoPresets = listOf(100, 200, 400, 800)
+        val shutterNs = listOf(8_000_000L, 16_666_667L, 33_333_333L, 66_666_667L)
+        val iso = isoPresets[manualPresetIndex].coerceIn(
+            descriptor.isoRange.lower, descriptor.isoRange.upper
+        )
+        val minExposure = descriptor.exposureTimeRange.lower
+        val maxExposure = descriptor.exposureTimeRange.upper
+        val exposure = shutterNs[manualPresetIndex].coerceIn(minExposure, maxExposure)
+        try {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure)
+                .build()
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
+            manualButton.text = "PRO: ISO $iso"
+            statusView.text = "Ручной режим • ISO $iso • 1/${(1_000_000_000.0 / exposure).toInt()} c"
+        } catch (e: Exception) {
+            manualMode = false
+            manualButton.text = "PRO: авто"
+            toast("HAL отклонил ручную экспозицию: ${e.message}")
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun resetManualMode() {
+        val active = activeCamera ?: return
+        manualMode = false
+        manualPresetIndex = 0
+        runCatching {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                .build()
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
+        }
+        manualButton.text = "PRO: авто"
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun cycleWhiteBalance() {
+        val active = activeCamera ?: return
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        val available = descriptor.availableAwbModes.toList()
+        if (available.isEmpty()) {
+            toast("HAL не предоставил режимы баланса белого.")
+            return
+        }
+        val next = available[whiteBalanceIndex % available.size]
+        whiteBalanceIndex++
+        try {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, next)
+                .build()
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
+            whiteBalanceButton.text = "WB: ${awbModeName(next)}"
+        } catch (e: Exception) {
+            toast("Баланс белого не поддерживается: ${e.message}")
+        }
+    }
+
+    private fun awbModeName(mode: Int): String = when (mode) {
+        CaptureRequest.CONTROL_AWB_MODE_AUTO -> "авто"
+        CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT -> "лампа"
+        CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT -> "fluor"
+        CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT -> "тёплый"
+        CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT -> "день"
+        CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "облачно"
+        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "закат"
+        CaptureRequest.CONTROL_AWB_MODE_SHADE -> "тень"
+        else -> "режим $mode"
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun cycleManualFocus() {
+        val active = activeCamera ?: return
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        val maxDiopters = descriptor.minimumFocusDistance
+        if (maxDiopters <= 0f) {
+            toast("Этот модуль фиксированного фокуса.")
+            return
+        }
+        focusIndex = (focusIndex + 1) % 4
+        try {
+            val builder = CaptureRequestOptions.Builder()
+            if (focusIndex == 0) {
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
+                focusButton.text = "Фокус: AF"
+            } else {
+                val fraction = when (focusIndex) {
+                    1 -> 0f
+                    2 -> 0.5f
+                    else -> 1f
+                }
+                val distance = maxDiopters * fraction
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                    .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
+                focusButton.text = when (focusIndex) {
+                    1 -> "Фокус: ∞"
+                    2 -> "Фокус: средний"
+                    else -> "Фокус: близко"
+                }
+            }
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(builder.build())
+        } catch (e: Exception) {
+            toast("Ручной фокус недоступен: ${e.message}")
+        }
+    }
+
+    private fun refreshProControlLabels() {
+        val descriptor = appCameras.getOrNull(selectedIndex)
+        rawButton.isEnabled = descriptor?.rawSupported == true
+        rawButton.text = if (descriptor?.rawSupported == true) "RAW / DNG" else "RAW: нет"
+        manualButton.isEnabled = descriptor?.manualSensorSupported == true
+        if (!manualMode) manualButton.text = "PRO: авто"
+        focusButton.isEnabled = (descriptor?.minimumFocusDistance ?: 0f) > 0f
+        if (!focusButton.isEnabled) focusButton.text = "Фокус: fixed"
+    }
+
+    private fun toggleVideoRecording() {
+        if (activeRecording != null) {
+            videoButton.text = "Остановка…"
+            videoButton.isEnabled = false
+            activeRecording?.stop()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startVideoRecording(withAudio = true)
+        } else {
+            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun startVideoRecording(withAudio: Boolean) {
+        val cameraProvider = provider ?: return
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        try {
+            cameraProvider.unbindAll()
+            val selector = buildBaseSelector(descriptor)
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
+            val quality = QualitySelector.fromOrderedList(
+                listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD),
+                FallbackStrategy.lowerQualityOrHigherThan(Quality.UHD)
+            )
+            val recorder = Recorder.Builder().setQualitySelector(quality).build()
+            val video = VideoCapture.withOutput(recorder)
+            cameraProvider.bindToLifecycle(this, selector, preview, video)
+            videoCapture = video
+
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "POCO_VIDEO_$stamp.mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/POCO Camera")
+            }
+            val output = MediaStoreOutputOptions.Builder(
+                contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            ).setContentValues(values).build()
+            var pending = recorder.prepareRecording(this, output)
+            if (withAudio) pending = pending.withAudioEnabled()
+            activeRecording = pending.start(mainExecutor) { event ->
+                if (event is VideoRecordEvent.Finalize) {
+                    activeRecording = null
+                    videoCapture = null
+                    videoButton.isEnabled = true
+                    videoButton.text = "Видео 4K"
+                    statusView.text = if (event.hasError()) {
+                        "Ошибка записи видео: ${event.error}"
+                    } else {
+                        "Видео сохранено в DCIM/POCO Camera"
+                    }
+                    bindSelectedCamera()
+                }
+            }
+            videoButton.text = "СТОП видео"
+            videoButton.isEnabled = true
+            statusView.text = if (withAudio) "Запись видео с аудио" else "Запись видео без аудио"
+        } catch (e: Exception) {
+            videoCapture = null
+            activeRecording = null
+            videoButton.text = "Видео 4K"
+            videoButton.isEnabled = true
+            statusView.text = "Видео недоступно на этой конфигурации: ${e.message}"
+            bindSelectedCamera()
+        }
     }
 
     private fun toggleFlash() {
