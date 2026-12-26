@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity() {
 
         descriptors = found.sortedWith(
             compareBy<CameraDescriptor> { if (it.facing == CameraCharacteristics.LENS_FACING_FRONT) 1 else 0 }
-                .thenBy { it.focalLengths?.minOrNull() ?: Float.MAX_VALUE }
+                .thenByDescending { it.focalLengths?.maxOrNull() ?: Float.MIN_VALUE }
         )
         appCameras = descriptors.filter { it.cameraXAvailable }
         selectedIndex = selectedIndex.coerceIn(0, (appCameras.size - 1).coerceAtLeast(0))
