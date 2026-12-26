@@ -4,11 +4,12 @@ An independent Android camera app for POCO M8 Pro 5G (device family codename: `f
 
 ## Current alpha
 
-- Camera preview, JPEG 100, selected-lens switching and per-lens resolution targets from the supplied BSG profile (rear 4096×3072, front 3264×2448; actual result is shown).
+- Camera preview, JPEG 100, selected-lens switching and per-lens resolution targets from the supplied BSG profile (main rear 4096×3072, front 3264×2448; the ultra-wide module uses the HAL's best available output; actual result is shown).
 - CameraX Extensions detection for OEM Auto, HDR, Night, Bokeh/Portrait and Face Retouch.
 - Ultra HDR JPEG when Android 14+ and the active camera report support.
 - RAW_SENSOR capture to DNG through Android `DngCreator`, where the selected camera advertises RAW.
 - Camera2 manual ISO/exposure presets, including long-shutter values up to 4 s, clamped to the sensor's reported ISO, exposure-time and frame-duration ranges.
+- Tap-to-focus/AE metering, volume-key shutter, rule-of-thirds grid and an electronic level driven by the system rotation-vector sensor.
 - Manual focus steps for modules that report a non-zero minimum focus distance.
 - White-balance mode selection from the camera's advertised AWB modes.
 - HAL high-quality noise reduction, edge processing, hot-pixel processing, shading and OIS where supported.
