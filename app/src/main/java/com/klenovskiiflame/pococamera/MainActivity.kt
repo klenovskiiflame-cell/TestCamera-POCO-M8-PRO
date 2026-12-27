@@ -1568,6 +1568,9 @@ class MainActivity : ComponentActivity() {
             if (request != null) {
                 request.addListener({
                     val enabled = runCatching { request.get(); true }.getOrDefault(false)
+                    // Ignore a completion from a camera session that has
+                    // already been replaced or left because the user changed mode.
+                    if (activeCamera !== active || selectedUiMode != "NIGHT") return@addListener
                     if (enabled) {
                         lowLightBoostApplied = true
                         statusView.text =
