@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var lensView: TextView
     private lateinit var zoomView: TextView
     private lateinit var evView: TextView
+    private lateinit var evHelpView: TextView
     private lateinit var switchButton: TextView
     private lateinit var flashButton: Button
     private lateinit var featureButton: Button
@@ -614,18 +615,36 @@ class MainActivity : ComponentActivity() {
         )
         bottomPanel.addView(shutterRow)
 
+        val exposurePanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(2))
+        }
         val exposureRow = row().apply { gravity = Gravity.CENTER }
         exposureRow.addView(cameraPill("−") { changeExposure(-1) },
             LinearLayout.LayoutParams(dp(46), dp(40)))
-        evView = text("EV 0.0", 13f).apply {
+        evView = text("Яркость 0.0", 13f).apply {
             setTextColor(Color.WHITE)
-            background = roundedBackground(Color.argb(140, 35, 35, 35), dp(20))
+            background = roundedBackground(Color.argb(150, 25, 27, 31), dp(20))
             gravity = Gravity.CENTER
+            isClickable = true
+            contentDescription = "Поправка экспозиции. Нажми для объяснения, удерживай для сброса."
+            setOnClickListener { showExposureHelp() }
+            setOnLongClickListener {
+                resetExposure()
+                true
+            }
         }
-        exposureRow.addView(evView, LinearLayout.LayoutParams(dp(90), dp(40)))
+        exposureRow.addView(evView, LinearLayout.LayoutParams(dp(142), dp(40)))
         exposureRow.addView(cameraPill("+") { changeExposure(1) },
             LinearLayout.LayoutParams(dp(46), dp(40)))
-        bottomPanel.addView(exposureRow)
+        exposurePanel.addView(exposureRow)
+        evHelpView = text("− темнее     •     + светлее     •     0 — без поправки", 9.5f).apply {
+            setTextColor(Color.argb(190, 235, 235, 235))
+            setPadding(0, dp(2), 0, 0)
+        }
+        exposurePanel.addView(evHelpView)
+        bottomPanel.addView(exposurePanel, matchWrap())
 
         statusView = text("POCO CAMERA LAB", 10f).apply {
             setTextColor(Color.argb(190, 255, 255, 255))
@@ -2148,19 +2167,47 @@ class MainActivity : ComponentActivity() {
         val state = active.cameraInfo.exposureState
         val range = state.exposureCompensationRange
         if (range.lower == range.upper) {
-            toast("HAL не предоставляет экспокоррекцию.")
+            toast("Камера не поддерживает поправку яркости.")
             return
         }
         val index = (state.exposureCompensationIndex + delta).coerceIn(range.lower, range.upper)
-        active.cameraControl.setExposureCompensationIndex(index)
-        evView.text = String.format(Locale.US, "EV %.1f", index * state.exposureCompensationStep.toFloat())
+        active.cameraControl.setExposureCompensationIndex(index).addListener({
+            refreshExposure()
+        }, uiExecutor)
+        refreshExposure()
     }
 
     private fun refreshExposure() {
         val state = activeCamera?.cameraInfo?.exposureState
         evView.text = state?.let {
-            String.format(Locale.US, "EV %.1f", it.exposureCompensationIndex * it.exposureCompensationStep.toFloat())
-        } ?: "EV —"
+            val value = it.exposureCompensationIndex * it.exposureCompensationStep.toFloat()
+            val formatted = if (kotlin.math.abs(value) < 0.05f) "0.0"
+                else String.format(Locale.US, "%+.1f", value)
+            "Яркость " + formatted
+        } ?: "Яркость —"
+    }
+
+    private fun resetExposure() {
+        val active = activeCamera ?: return
+        active.cameraControl.setExposureCompensationIndex(0).addListener({
+            refreshExposure()
+        }, uiExecutor)
+        toast("Поправка яркости сброшена")
+    }
+
+    private fun showExposureHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("Поправка яркости")
+            .setMessage(
+                "Это подсказка для автоматики камеры, чтобы сделать снимок светлее или темнее.\n\n" +
+                    "0.0 — камера использует обычный автоматический замер без поправки.\n" +
+                    "Значение со знаком «+» осветляет кадр, «−» затемняет.\n\n" +
+                    "+1 EV — примерно вдвое больше экспозиции; −1 EV — примерно вдвое меньше. " +
+                    "Это не измерение яркости готового фото."
+            )
+            .setNeutralButton("Сбросить в 0", { _, _ -> resetExposure() })
+            .setPositiveButton("Понятно", null)
+            .show()
     }
 
     private fun refreshFlash() {
