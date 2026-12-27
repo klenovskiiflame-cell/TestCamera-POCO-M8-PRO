@@ -396,7 +396,9 @@ class MainActivity : ComponentActivity() {
         val topRow = row()
         flashButton = cameraPill("⚡ Auto") { toggleFlash() }
         topRow.addView(flashButton, weightParams(1f))
-        featureButton = cameraPill("HDR+") { cycleExtensionMode() }
+        featureButton = cameraPill("HDR+") {
+            if (selectedUiMode == "VIDEO") showVideoQualityDialog() else cycleExtensionMode()
+        }
         topRow.addView(featureButton, weightParams(1f))
         val gridQuickButton = cameraPill("▦") { toggleGrid() }
         topRow.addView(gridQuickButton, LinearLayout.LayoutParams(dp(48), dp(44)))
@@ -730,50 +732,83 @@ class MainActivity : ComponentActivity() {
             showMoreMenu()
             return
         }
-        selectedUiMode = mode
-        modeButtons.forEach { (key, button) ->
-            val label = when (key) {
-                "NIGHT" -> "Ночь"
-                "PORTRAIT" -> "Портрет"
-                "PHOTO" -> "Фото"
-                "VIDEO" -> "Видео"
-                else -> "Ещё"
+
+        var requestedExtension = -1
+        var targetCameraIndex = selectedIndex
+        when (mode) {
+            "NIGHT" -> {
+                val nightCamera = findCameraWithExtension(ExtensionMode.NIGHT)
+                if (nightCamera != null) {
+                    targetCameraIndex = nightCamera
+                    requestedExtension = ExtensionMode.NIGHT
+                } else {
+                    // Stay in Night mode: some firmware exposes a Camera2
+                    // night scene even when CameraX OEM Extensions are absent.
+                    requestedExtension = -1
+                    toast("Ночь: проверю штатную ночную сцену камеры. Это не Google Night Sight.")
+                }
             }
-            button.setTextColor(if (key == selectedUiMode) Color.rgb(15, 25, 38) else Color.WHITE)
-            button.background = roundedBackground(
-                if (key == selectedUiMode) Color.rgb(157, 199, 255) else Color.argb(120, 25, 25, 25),
-                dp(22)
-            )
-            button.text = label
+            "PORTRAIT" -> {
+                val portraitCamera = findCameraWithExtension(ExtensionMode.BOKEH)
+                if (portraitCamera == null) {
+                    toast("Портретное размытие не предоставлено прошивкой для доступных камер.")
+                    return
+                }
+                targetCameraIndex = portraitCamera
+                requestedExtension = ExtensionMode.BOKEH
+            }
+            else -> requestedExtension = -1
         }
 
-        selectedExtensionMode = when (mode) {
-            "NIGHT" -> ExtensionMode.NIGHT
-            "PORTRAIT" -> ExtensionMode.BOKEH
-            else -> -1
-        }
-        if (selectedExtensionMode >= 0) {
-            val supported = extensionModesForCurrentCamera().any { it.first == selectedExtensionMode }
-            if (!supported) {
-                selectedExtensionMode = -1
-                selectedUiMode = "PHOTO"
-                modeButtons.forEach { (key, button) ->
-                    val chosen = key == selectedUiMode
-                    button.background = roundedBackground(
-                        if (chosen) Color.rgb(157, 199, 255) else Color.argb(120, 25, 25, 25),
-                        dp(22)
-                    )
-                    button.setTextColor(if (chosen) Color.rgb(15, 25, 38) else Color.WHITE)
-                }
-                toast(if (mode == "NIGHT") "Ночной режим HAL недоступен для этого объектива." else "Портретный режим HAL недоступен.")
-            }
-        }
-        if (mode != "PHOTO") ultraHdrRequested = false
-        if (mode != "VIDEO") {
+        if (mode != selectedUiMode && activeRecording != null) {
             activeRecording?.stop()
         }
+        selectedIndex = targetCameraIndex
+        if (mode == "NIGHT" || mode == "PORTRAIT") {
+            val descriptor = appCameras.getOrNull(selectedIndex)
+            if (descriptor?.facing == CameraCharacteristics.LENS_FACING_BACK) {
+                selectedLensKey = "main"
+                selectedLensBase = 1f
+                pendingCameraZoomRatio = 1f
+            }
+        }
+        selectedUiMode = mode
+        selectedExtensionMode = requestedExtension
+        if (mode != "PHOTO") ultraHdrRequested = false
+        if (mode == "VIDEO") {
+            selectedExtensionMode = -1
+        }
+        refreshModeButtons()
         refreshShutterStyle()
+        refreshFeatureLabels()
         bindSelectedCamera()
+    }
+
+    private fun refreshModeButtons() {
+        modeButtons.forEach { (key, button) ->
+            val selected = key == selectedUiMode
+            button.setTextColor(if (selected) Color.rgb(15, 25, 38) else Color.WHITE)
+            button.background = roundedBackground(
+                if (selected) Color.rgb(157, 199, 255) else Color.argb(120, 25, 25, 25),
+                dp(22)
+            )
+        }
+    }
+
+    private fun findCameraWithExtension(mode: Int): Int? {
+        val manager = extensionsManager ?: return null
+        val order = appCameras.indices.sortedWith(
+            compareBy<Int> {
+                if (appCameras[it].facing == CameraCharacteristics.LENS_FACING_BACK) 0 else 1
+            }.thenByDescending {
+                appCameras[it].focalLengths?.maxOrNull() ?: Float.MIN_VALUE
+            }
+        )
+        return order.firstOrNull { index ->
+            runCatching {
+                manager.isExtensionAvailable(buildBaseSelector(appCameras[index]), mode)
+            }.getOrDefault(false)
+        }
     }
 
     private fun refreshShutterStyle() {
@@ -1058,8 +1093,8 @@ class MainActivity : ComponentActivity() {
         pendingCameraZoomRatio = 1f
         selectedZoomPreset = 1f
         selectedExtensionMode = when (selectedUiMode) {
-            "NIGHT" -> ExtensionMode.NIGHT
-            "PORTRAIT" -> ExtensionMode.BOKEH
+            "NIGHT" -> if (findCameraWithExtension(ExtensionMode.NIGHT) == candidate) ExtensionMode.NIGHT else -1
+            "PORTRAIT" -> if (findCameraWithExtension(ExtensionMode.BOKEH) == candidate) ExtensionMode.BOKEH else -1
             else -> -1
         }
         manualMode = false
@@ -1255,6 +1290,7 @@ class MainActivity : ComponentActivity() {
             flashOn = false
             capture.flashMode = ImageCapture.FLASH_MODE_OFF
             applyMaxQualityPipeline()
+            applyNightSceneMode()
             refreshLensLabels()
             refreshZoom()
             refreshExposure()
@@ -1276,6 +1312,35 @@ class MainActivity : ComponentActivity() {
         CameraSelector.Builder().addCameraFilter { infos ->
             infos.filter { Camera2CameraInfo.from(it).cameraId == descriptor.id }
         }.build()
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyNightSceneMode() {
+        nightSceneModeApplied = false
+        if (selectedUiMode != "NIGHT" || selectedExtensionMode >= 0) return
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return
+        val active = activeCamera ?: return
+        if (!descriptor.sceneModes.contains(CaptureRequest.CONTROL_SCENE_MODE_NIGHT)) {
+            statusView.text = "Ночная сцена не предоставлена HAL: будет обычная автоматическая съёмка."
+            return
+        }
+        try {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(
+                    CaptureRequest.CONTROL_MODE,
+                    CaptureRequest.CONTROL_MODE_USE_SCENE_MODE
+                )
+                .setCaptureRequestOption(
+                    CaptureRequest.CONTROL_SCENE_MODE,
+                    CaptureRequest.CONTROL_SCENE_MODE_NIGHT
+                )
+                .build()
+            Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
+            nightSceneModeApplied = true
+            statusView.text = "Используется ночная сцена камеры"
+        } catch (e: Exception) {
+            statusView.text = "Штатная ночная сцена отклонена камерой: " + (e.message ?: "ошибка HAL")
+        }
+    }
 
     private fun extensionModesForCurrentCamera(): List<Pair<Int, String>> {
         val descriptor = appCameras.getOrNull(selectedIndex) ?: return listOf(-1 to "обычный")
@@ -1307,12 +1372,21 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshFeatureLabels() {
         val current = extensionModesForCurrentCamera().firstOrNull { it.first == selectedExtensionMode }
-        featureButton.text = current?.second ?: "HDR+"
+        featureButton.text = when {
+            selectedUiMode == "VIDEO" -> videoQualityShortLabel(selectedVideoQuality)
+            selectedUiMode == "NIGHT" && selectedExtensionMode == ExtensionMode.NIGHT -> "Ночь"
+            selectedUiMode == "NIGHT" -> "Ночь · авто"
+            selectedUiMode == "PORTRAIT" -> "Портрет"
+            else -> current?.second ?: "HDR"
+        }
         ultraHdrButton.isEnabled = ultraHdrSupported && selectedExtensionMode < 0
         ultraHdrButton.text = when {
-            !ultraHdrSupported -> "Ultra HDR: нет"
-            ultraHdrRequested -> "Ultra HDR: вкл."
-            else -> "Ultra HDR: выкл."
+            !ultraHdrSupported -> "Недоступен"
+            ultraHdrRequested -> "Включён"
+            else -> "Выключен"
+        }
+        if (::videoQualityButton.isInitialized) {
+            videoQualityButton.text = videoQualityLabel(selectedVideoQuality)
         }
     }
 
