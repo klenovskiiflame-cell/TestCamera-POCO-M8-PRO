@@ -121,7 +121,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var lensContainer: LinearLayout
     private lateinit var zoomSlider: SeekBar
     private lateinit var zoomReadout: TextView
-    private lateinit var evHelpView: TextView
     private lateinit var modeContainer: LinearLayout
     private lateinit var moreMenuControls: LinearLayout
     private val zoomButtons = mutableListOf<Button>()
