@@ -1921,13 +1921,66 @@ class MainActivity : ComponentActivity() {
             activeRecording?.stop()
             return
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+        if (videoAudioEnabled &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            startVideoRecording(withAudio = true)
-        } else {
             audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            startVideoRecording(withAudio = videoAudioEnabled)
         }
+    }
+
+    private fun supportedVideoQualities(): List<Quality> {
+        val cameraProvider = provider ?: return emptyList()
+        val descriptor = appCameras.getOrNull(selectedIndex) ?: return emptyList()
+        val reported = runCatching {
+            QualitySelector.getSupportedQualities(
+                cameraProvider.getCameraInfo(buildBaseSelector(descriptor))
+            )
+        }.getOrDefault(emptyList())
+        val order = listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+        return order.filter { reported.contains(it) }
+    }
+
+    private fun videoQualityLabel(quality: Quality): String = when (quality) {
+        Quality.UHD -> "4K · 2160p"
+        Quality.FHD -> "Full HD · 1080p"
+        Quality.HD -> "HD · 720p"
+        Quality.SD -> "SD · 480p"
+        else -> "Авто"
+    }
+
+    private fun videoQualityShortLabel(quality: Quality): String = when (quality) {
+        Quality.UHD -> "4K"
+        Quality.FHD -> "1080p"
+        Quality.HD -> "720p"
+        Quality.SD -> "480p"
+        else -> "Видео"
+    }
+
+    private fun showVideoQualityDialog() {
+        val supported = supportedVideoQualities()
+        if (supported.isEmpty()) {
+            toast("Камера не сообщила поддерживаемые разрешения видео.")
+            return
+        }
+        val current = supported.indexOf(selectedVideoQuality).let {
+            if (it >= 0) it else supported.indexOf(Quality.FHD).coerceAtLeast(0)
+        }
+        val labels = supported.map { videoQualityLabel(it) + "  •  " +
+            (if (it == Quality.UHD) "максимальная детализация" else "меньше размер файла") }
+        AlertDialog.Builder(this)
+            .setTitle("Качество видео")
+            .setMessage("Выбери разрешение для следующей записи. Реальные варианты зависят от объектива и прошивки.")
+            .setSingleChoiceItems(labels.toTypedArray(), current) { dialog, which ->
+                selectedVideoQuality = supported[which]
+                refreshFeatureLabels()
+                refreshSettingsLabels()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun startVideoRecording(withAudio: Boolean) {
@@ -1936,23 +1989,40 @@ class MainActivity : ComponentActivity() {
         try {
             cameraProvider.unbindAll()
             val selector = buildBaseSelector(descriptor)
+            val cameraInfo = cameraProvider.getCameraInfo(selector)
+            val supported = runCatching {
+                QualitySelector.getSupportedQualities(cameraInfo)
+            }.getOrDefault(emptyList())
+            val priority = listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+                .filter { supported.contains(it) }
+            val chosen = if (priority.contains(selectedVideoQuality)) {
+                selectedVideoQuality
+            } else {
+                priority.firstOrNull() ?: Quality.FHD
+            }
+            selectedVideoQuality = chosen
+            val orderedQualities = listOf(chosen) + priority.filterNot { it == chosen }
+            val quality = QualitySelector.fromOrderedList(
+                orderedQualities,
+                FallbackStrategy.lowerQualityOrHigherThan(chosen)
+            )
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
-            val quality = QualitySelector.fromOrderedList(
-                listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD),
-                FallbackStrategy.lowerQualityOrHigherThan(Quality.UHD)
-            )
             val recorder = Recorder.Builder().setQualitySelector(quality).build()
             val video = VideoCapture.withOutput(recorder)
-            cameraProvider.bindToLifecycle(this, selector, preview, video)
+            activeCamera = cameraProvider.bindToLifecycle(this, selector, preview, video)
+            observeZoomState(activeCamera)
             videoCapture = video
+            refreshLensLabels()
+            refreshZoom()
+            refreshFeatureLabels()
 
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, "POCO_VIDEO_$stamp.mp4")
+                put(MediaStore.Video.Media.DISPLAY_NAME, "POCO_VIDEO_" + stamp + ".mp4")
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/POCO Camera")
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/POCO Camera")
             }
             val output = MediaStoreOutputOptions.Builder(
                 contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -1964,26 +2034,33 @@ class MainActivity : ComponentActivity() {
                     activeRecording = null
                     videoCapture = null
                     videoButton.isEnabled = true
-                    videoButton.text = "Начать / остановить видео"
+                    videoButton.text = "Начать"
                     shutterView.text = " "
                     statusView.text = if (event.hasError()) {
-                        "Ошибка записи видео: ${event.error}"
+                        "Ошибка записи видео: " + event.error
                     } else {
                         "Видео сохранено в DCIM/POCO Camera"
                     }
+                    refreshSettingsLabels()
                     bindSelectedCamera()
                 }
             }
-            videoButton.text = "Остановить видео"
+            videoButton.text = "Остановить"
             videoButton.isEnabled = true
             shutterView.text = "■"
-            statusView.text = if (withAudio) "Запись видео с аудио" else "Запись видео без аудио"
+            refreshSettingsLabels()
+            statusView.text = if (withAudio) {
+                "Запись видео • " + videoQualityLabel(chosen) + " • звук включён"
+            } else {
+                "Запись видео • " + videoQualityLabel(chosen) + " • без звука"
+            }
         } catch (e: Exception) {
             videoCapture = null
             activeRecording = null
-            videoButton.text = "Видео 4K"
+            videoButton.text = "Начать"
             videoButton.isEnabled = true
-            statusView.text = "Видео недоступно на этой конфигурации: ${e.message}"
+            statusView.text = "Видео недоступно: " + (e.message ?: "ошибка камеры")
+            refreshSettingsLabels()
             bindSelectedCamera()
         }
     }
