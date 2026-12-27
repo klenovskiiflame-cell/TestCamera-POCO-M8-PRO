@@ -238,6 +238,7 @@ class MainActivity : ComponentActivity() {
     private var selectedVideoQuality: Quality = Quality.FHD
     private var videoAudioEnabled = true
     private var nightSceneModeApplied = false
+    private var lowLightBoostApplied = false
     private val rawDngCapture by lazy { RawDngCapture(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -1049,8 +1050,8 @@ class MainActivity : ComponentActivity() {
         }
         if (rear.isEmpty()) return emptyList()
 
-        // Prefer independently addressable CameraX rear cameras. Their focal
-        // lengths identify the ultra-wide/main pair without relying on IDs.
+        // Separate Camera2/CameraX IDs are the most reliable path when the
+        // vendor HAL exposes rear sensors independently.
         if (rear.size >= 2) {
             val widePair = rear.minByOrNull {
                 it.second.focalLengths?.minOrNull() ?: Float.MAX_VALUE
@@ -1071,18 +1072,30 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // A logical multi-camera can expose both physical lenses behind one
-        // CameraX ID. In that case CameraX switches optics through zoom-out.
+        // If Xiaomi publishes one logical rear camera, CameraX exposes the
+        // physical sensor metadata and its intrinsic zoom ratio.
         val current = appCameras.getOrNull(selectedIndex)
-        val state = if (current?.facing == CameraCharacteristics.LENS_FACING_BACK) {
-            activeCamera?.cameraInfo?.zoomState?.value
+        val info = if (current?.facing == CameraCharacteristics.LENS_FACING_BACK) {
+            activeCamera?.cameraInfo
         } else null
-        if (state != null && state.minZoomRatio < 0.98f) {
-            val wideStep = state.minZoomRatio
-            return listOf(
-                LensOption(selectedIndex, "0.6×", wideStep, "wide", true),
-                LensOption(selectedIndex, "1×", 1f, "main", true)
-            )
+        val state = info?.zoomState?.value
+        if (info != null && state != null) {
+            val physicalWideRatio = runCatching {
+                info.physicalCameraInfos
+                    .map { it.intrinsicZoomRatio }
+                    .filter { it in 0.25f..0.95f }
+                    .minOrNull()
+            }.getOrNull()
+            val wideStep = physicalWideRatio
+                ?.takeIf { it >= state.minZoomRatio - 0.02f }
+                ?: state.minZoomRatio.takeIf { it < 0.95f }
+            if (wideStep != null && wideStep < 0.95f) {
+                val label = String.format(Locale.US, "%.1f×", wideStep)
+                return listOf(
+                    LensOption(selectedIndex, label, wideStep, "wide", true),
+                    LensOption(selectedIndex, "1×", 1f, "main", true)
+                )
+            }
         }
 
         val main = rear.maxByOrNull {
@@ -1535,11 +1548,51 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalCamera2Interop::class)
     private fun applyNightSceneMode() {
         nightSceneModeApplied = false
-        if (selectedUiMode != "NIGHT" || selectedExtensionMode >= 0) return
+        lowLightBoostApplied = false
+        if (selectedUiMode != "NIGHT" || selectedExtensionMode >= 0) {
+            refreshFeatureLabels()
+            return
+        }
+
         val descriptor = appCameras.getOrNull(selectedIndex) ?: return
         val active = activeCamera ?: return
+
+        // Android 15+ devices may expose low-light boost. It improves the
+        // live preview/video, but it does not merge a still-photo burst.
+        if (Build.VERSION.SDK_INT >= 35 &&
+            runCatching { active.cameraInfo.isLowLightBoostSupported }.getOrDefault(false)
+        ) {
+            val request = runCatching {
+                active.cameraControl.enableLowLightBoostAsync(true)
+            }.getOrNull()
+            if (request != null) {
+                request.addListener({
+                    val enabled = runCatching { request.get(); true }.getOrDefault(false)
+                    if (enabled) {
+                        lowLightBoostApplied = true
+                        statusView.text =
+                            "Ночная подсветка предпросмотра включена. Фото снимается обычным кадром."
+                        refreshFeatureLabels()
+                    } else {
+                        applyNightSceneFallback(descriptor, active)
+                    }
+                }, uiExecutor)
+                return
+            }
+        }
+
+        applyNightSceneFallback(descriptor, active)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyNightSceneFallback(
+        descriptor: CameraDescriptor,
+        active: Camera
+    ) {
         if (!descriptor.sceneModes.contains(CaptureRequest.CONTROL_SCENE_MODE_NIGHT)) {
-            statusView.text = "Ночная сцена не предоставлена HAL: будет обычная автоматическая съёмка."
+            statusView.text =
+                "Прошивка не предоставляет ночную обработку для сторонних камер. Фото будет обычным."
+            refreshFeatureLabels()
             return
         }
         try {
@@ -1555,10 +1608,12 @@ class MainActivity : ComponentActivity() {
                 .build()
             Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
             nightSceneModeApplied = true
-            statusView.text = "Используется ночная сцена камеры"
+            statusView.text = "Используется ночная сцена, предоставленная камерой"
         } catch (e: Exception) {
-            statusView.text = "Штатная ночная сцена отклонена камерой: " + (e.message ?: "ошибка HAL")
+            statusView.text =
+                "Ночная сцена отклонена камерой: " + (e.message ?: "ошибка HAL")
         }
+        refreshFeatureLabels()
     }
 
     private fun extensionModesForCurrentCamera(): List<Pair<Int, String>> {
@@ -1593,7 +1648,9 @@ class MainActivity : ComponentActivity() {
         val current = extensionModesForCurrentCamera().firstOrNull { it.first == selectedExtensionMode }
         featureButton.text = when {
             selectedUiMode == "VIDEO" -> videoQualityShortLabel(selectedVideoQuality)
-            selectedUiMode == "NIGHT" && selectedExtensionMode == ExtensionMode.NIGHT -> "Ночь"
+            selectedUiMode == "NIGHT" && selectedExtensionMode == ExtensionMode.NIGHT -> "Ночь · HAL"
+            selectedUiMode == "NIGHT" && lowLightBoostApplied -> "Ночь · экран"
+            selectedUiMode == "NIGHT" && nightSceneModeApplied -> "Ночь · HAL"
             selectedUiMode == "NIGHT" -> "Ночь · авто"
             selectedUiMode == "PORTRAIT" -> "Портрет"
             else -> current?.second ?: "HDR"
