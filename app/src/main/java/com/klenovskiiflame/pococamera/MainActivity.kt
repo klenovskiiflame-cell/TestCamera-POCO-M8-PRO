@@ -800,39 +800,46 @@ class MainActivity : ComponentActivity() {
         }
         if (rear.isEmpty()) return emptyList()
 
+        // Prefer independently addressable CameraX rear cameras. Their focal
+        // lengths identify the ultra-wide/main pair without relying on IDs.
         if (rear.size >= 2) {
             val widePair = rear.minByOrNull {
                 it.second.focalLengths?.minOrNull() ?: Float.MAX_VALUE
-            } ?: return emptyList()
+            }
             val mainPair = rear.maxByOrNull {
                 it.second.focalLengths?.maxOrNull() ?: Float.MIN_VALUE
-            } ?: return emptyList()
-            val wideFocal = widePair.second.focalLengths?.minOrNull()
-            val mainFocal = mainPair.second.focalLengths?.maxOrNull()
-            if (widePair.first != mainPair.first && wideFocal != null &&
+            }
+            val wideFocal = widePair?.second?.focalLengths?.minOrNull()
+            val mainFocal = mainPair?.second?.focalLengths?.maxOrNull()
+            if (widePair != null && mainPair != null &&
+                widePair.first != mainPair.first && wideFocal != null &&
                 mainFocal != null && wideFocal < mainFocal * 0.85f
             ) {
                 return listOf(
-                    LensOption(widePair.first, "0.6× Сверхширокий", 0.6f, "wide", false),
-                    LensOption(mainPair.first, "1× Основной", 1f, "main", false)
+                    LensOption(widePair.first, "0.6×", 0.6f, "wide", false),
+                    LensOption(mainPair.first, "1×", 1f, "main", false)
                 )
             }
         }
 
-        val onlyRear = rear.singleOrNull()
-        if (onlyRear != null && selectedIndex == onlyRear.first) {
-            val minZoom = activeCamera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1f
-            if (minZoom < 0.95f) {
-                return listOf(
-                    LensOption(onlyRear.first, "0.6× Сверхширокий", 0.6f, "wide", true),
-                    LensOption(onlyRear.first, "1× Основной", 1f, "main", true)
-                )
-            }
+        // A logical multi-camera can expose both physical lenses behind one
+        // CameraX ID. In that case CameraX switches optics through zoom-out.
+        val current = appCameras.getOrNull(selectedIndex)
+        val state = if (current?.facing == CameraCharacteristics.LENS_FACING_BACK) {
+            activeCamera?.cameraInfo?.zoomState?.value
+        } else null
+        if (state != null && state.minZoomRatio < 0.98f) {
+            val wideStep = state.minZoomRatio
+            return listOf(
+                LensOption(selectedIndex, "0.6×", wideStep, "wide", true),
+                LensOption(selectedIndex, "1×", 1f, "main", true)
+            )
         }
+
         val main = rear.maxByOrNull {
             it.second.focalLengths?.maxOrNull() ?: Float.MIN_VALUE
         } ?: return emptyList()
-        return listOf(LensOption(main.first, "1× Основной", 1f, "main", false))
+        return listOf(LensOption(main.first, "1×", 1f, "main", false))
     }
 
     private fun refreshLensSelector() {
@@ -849,23 +856,41 @@ class MainActivity : ComponentActivity() {
             lensButtons.clear()
             currentLensOptions = options
             val caption = text("ОБЪЕКТИВ", 9f).apply {
-                setTextColor(Color.argb(190, 255, 255, 255))
+                setTextColor(Color.argb(175, 235, 235, 235))
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
             lensContainer.addView(
                 caption,
-                LinearLayout.LayoutParams(dp(62), dp(38)).apply {
-                    setMargins(0, 0, dp(3), 0)
+                LinearLayout.LayoutParams(dp(54), dp(36)).apply {
+                    setMargins(0, 0, dp(4), 0)
                 }
             )
             options.forEach { option ->
                 val chip = cameraPill(option.label, false) {
                     selectLensOption(option)
                 }
+                chip.contentDescription = if (option.key == "wide") {
+                    "Переключить на сверхширокоугольный объектив"
+                } else {
+                    "Переключить на основную камеру"
+                }
                 lensButtons.add(chip)
                 lensContainer.addView(
                     chip,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                    LinearLayout.LayoutParams(dp(58), dp(36)).apply {
+                        setMargins(dp(3), 0, dp(3), 0)
+                    }
+                )
+            }
+            if (options.none { it.key == "wide" }) {
+                val unavailable = cameraPill("0.6×", false) { }
+                unavailable.isEnabled = false
+                unavailable.alpha = 0.38f
+                unavailable.contentDescription =
+                    "Сверхширокий модуль не опубликован для сторонних приложений прошивкой"
+                lensContainer.addView(
+                    unavailable,
+                    LinearLayout.LayoutParams(dp(58), dp(36)).apply {
                         setMargins(dp(3), 0, dp(3), 0)
                     }
                 )
@@ -892,15 +917,26 @@ class MainActivity : ComponentActivity() {
         val changedCamera = option.cameraIndex != selectedIndex
         selectedLensKey = option.key
         selectedLensBase = if (option.logical) 1f else option.equivalentZoom
-        pendingCameraZoomRatio = if (option.logical) option.equivalentZoom else 1f
+        pendingCameraZoomRatio = if (option.logical) {
+            option.equivalentZoom
+        } else {
+            1f
+        }
+
         if (changedCamera) {
             selectedIndex = option.cameraIndex
             bindSelectedCamera()
         } else {
             applyCameraZoomRatio(pendingCameraZoomRatio)
+            refreshLensLabels()
             refreshLensSelector()
         }
         refreshZoomButtons()
+        statusView.text = if (option.key == "wide") {
+            "Выбран сверхширокоугольный объектив"
+        } else {
+            "Выбрана основная камера"
+        }
     }
 
     private fun selectZoomPreset(zoom: Float) {
