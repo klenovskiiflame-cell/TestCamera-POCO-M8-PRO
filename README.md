@@ -1,27 +1,36 @@
 # POCO Camera Lab
 
-A native Android camera app for **POCO M8 Pro 5G** (device family codename: **flourite**). It uses CameraX for the app-facing preview/capture pipeline and Camera2 metadata to discover the capabilities actually exposed by the installed HyperOS camera HAL.
+A native Android camera app for **POCO M8 Pro 5G** (device family codename: **flourite**). It uses CameraX for preview/capture and Camera2 metadata to discover the capabilities actually exposed by the installed HyperOS camera HAL.
 
-The interface follows familiar Google Camera interaction patterns, but this is an independent implementation. It is not a repackaged GCam build and does not contain Google's or BSG's closed-source camera pipeline.
+The UI follows familiar Google Camera interaction patterns and the supplied BSG MGC 9.6.080 preference profile. This is an independent implementation, not a repackaged GCam APK; Google's and BSG's closed-source image-processing pipeline is not included.
 
 ## Current version
 
-**0.3.0-alpha03** — camera controls and viewfinder interaction redesign.
+**0.4.0-alpha04** — camera selection, night-mode routing, settings, exposure guidance and video profiles.
 
-### Camera UI and controls
+### Viewfinder and shooting controls
 
-- Full-screen viewfinder with a minimal top control strip, a dedicated physical-lens selector, a separate digital-zoom control, a shooting-mode rail and a centered shutter.
-- **Physical lens selection is separate from zoom.** Where CameraX exposes distinct rear Camera IDs and their focal lengths identify a wide module, the app shows separate **0.6× Ultra-wide** and **1× Main** choices. If the firmware exposes a logical multi-camera instead, the app only shows 0.6× when CameraX reports a zoom range below 1×. If neither route is exposed, it does not invent an extra lens button.
-- **Pinch-to-zoom** in the live preview, a continuous slider driven by CameraControl.setLinearZoom(), and 1× / 2× / 5× quick zoom presets. The live readout follows CameraX ZoomState; requested values are clamped to the active camera's reported range.
-- Tapping the viewfinder starts AF/AE metering. Volume keys trigger the photo shutter.
-- The electronic horizon uses the system rotation-vector sensor, remaps sensor axes for the current display rotation, derives the in-plane gravity direction, and smooths the angle. The guide turns green close to level and amber while tilted.
-- Rule-of-thirds composition grid, exposure compensation controls, flash control, front/rear camera switching, gallery thumbnail, self timer and video shutter.
-- Shooting modes include Photo, Video, and OEM Night/Portrait extensions when the current camera advertises them.
+- Full-screen camera viewfinder with a minimal top quick-settings strip, separate physical-lens picker, digital zoom, shooting modes and a centered shutter.
+- **Physical lens selection and digital zoom are distinct controls.** For separate rear CameraX IDs, Camera2 focal lengths are used to identify the ultra-wide/main pair. For a logical multi-camera, CameraX physical-camera metadata and intrinsic zoom ratios are inspected. The UI displays only switches that the active CameraX zoom range can actually reach; firmware-hidden modules are not fabricated.
+- **Zoom:** pinch-to-zoom on the preview, a continuous slider, a live magnification readout and 2× / 5× quick steps. Zoom changes are clamped to the active camera's CameraX ZoomState.
+- Tap the viewfinder to start AF/AE metering. Volume keys trigger the photo shutter.
+- The electronic horizon displays a signed tilt angle in degrees (for example `+2.4°`), remaps sensor axes for the current display rotation, smooths the 180° horizon-line angle and changes to green when level.
+- Exposure compensation is labelled **Яркость** in the UI. Zero means no compensation to the camera's automatic exposure; plus makes the image brighter and minus makes it darker. Tapping the value explains it; long-press resets to zero.
+- Flash has Auto / On / Off states. There is also a composition grid, front/rear switch, gallery thumbnail and self timer.
+- Settings are grouped into Фото, Композиция, PRO, Видео and Система. Each item includes a plain-language explanation and its current value.
 
-### Capture and camera capabilities
+### Night and portrait modes
 
-- CameraX JPEG capture at quality 100, with supplied BSG profile output-size targets where supported: rear main 4096×3072 and front 3264×2448. The actual selected capture resolution remains HAL-dependent.
-- CameraX OEM extensions: Auto, HDR, Night, Bokeh/Portrait and Face Retouch, only when reported as available for the active module.
+- Night mode first searches all CameraX-exposed cameras for an OEM Night extension, rather than assuming it exists on the currently selected lens only.
+- If no OEM extension is found, the app checks for the standard Camera2 night scene mode.
+- On Android 15+ devices where CameraX reports support, the app can enable Low Light Boost for the **live preview/video**. It does not merge a still-photo burst and is not Google Night Sight.
+- If the phone exposes none of those routes, the app keeps the normal photo pipeline and clearly reports that night processing is not provided to third-party apps by the current firmware.
+- Portrait/Bokeh mode is offered only when the vendor CameraX extension is available on an exposed camera.
+
+### Photo and video capture
+
+- CameraX JPEG capture at quality 100, with supplied BSG profile output-size targets where supported: rear main 4096×3072 and front 3264×2448. Actual selected output resolution remains HAL-dependent.
+- CameraX OEM extensions: Auto, HDR, Night, Bokeh/Portrait and Face Retouch, only when reported as available.
 - Ultra HDR JPEG when Android 14+ and the active camera report support.
 - Camera2 RAW_SENSOR capture to DNG through Android DngCreator, where the selected camera advertises RAW.
 - Camera2 manual ISO/exposure presets, including long-shutter values up to 4 s, clamped to the sensor's reported ISO, exposure-time and frame-duration ranges.
@@ -29,7 +38,8 @@ The interface follows familiar Google Camera interaction patterns, but this is a
 - White-balance selection from the camera's advertised AWB modes.
 - HAL high-quality noise reduction, edge processing, hot-pixel processing, shading and OIS where supported.
 - Three-exposure bracket saved as separate files, plus five-frame burst and 3/10-second self timer.
-- Video recording requests UHD/4K first and falls back to lower CameraX-supported quality levels; audio permission is requested only when recording with sound.
+- **Video quality picker:** 4K/UHD, Full HD/1080p, HD/720p and SD/480p are shown only when supported by CameraX for the selected camera. The chosen profile is passed to Recorder with a lower-quality fallback. FPS remains subject to the camera/encoder profile; no unsupported frame rate is advertised.
+- Video audio can be enabled or disabled; microphone permission is requested only when sound is enabled.
 - JSON diagnostics include public Camera2 IDs, logical/physical camera relationships, focal lengths, JPEG/RAW output sizes, exposure and stabilization capabilities, device build fingerprint and the Android sensor inventory.
 
 ## Hardware mapping and BSG profile
@@ -48,7 +58,7 @@ References:
 
 This app does **not** include Google's proprietary HDR+ multi-frame merge, Night Sight stacker, BSG Pecan denoising, BSG Spatial Bayer/RGB merge, or proprietary sensor noise-model calibration. OEM CameraX Night/HDR/Bokeh modes are used only when the phone exposes them.
 
-The exposure bracket stores source frames separately; it is not labelled as a merged HDR image. Digital 2×/5× zoom is a crop, not a telephoto lens. Astro stacking, Super Res Zoom, panorama stitching, motion photos, action-pan blur and a custom multi-frame motion-aligned RAW merge are not implemented.
+Low Light Boost brightens the live preview/video stream where Android and the camera support it; it does not create a computational night still. Camera2 scene mode is also firmware-controlled and may be ignored by some HALs. The exposure bracket stores source frames separately; it is not labelled as a merged HDR image. Digital 2×/5× zoom is a crop, not a telephoto lens. Astro stacking, Super Res Zoom, panorama stitching, motion photos, action-pan blur and a custom multi-frame motion-aligned RAW merge are not implemented.
 
 ## Build
 
@@ -56,19 +66,22 @@ Open the project in Android Studio with JDK 17 and Android SDK Platform 36, or r
 
     gradle :app:assembleDebug
 
-The debug APK is written to app/build/outputs/apk/debug/app-debug.apk. GitHub Actions also builds and uploads the debug APK on pushes to main.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds and uploads the debug APK on pushes to `main`.
 
 ## Validation on the physical phone
 
-The app can compile without a device report, but exact module mapping and sensor behaviour must be checked on the actual POCO M8 Pro / HyperOS build. After installing:
+Compile success does not prove that the exact HyperOS build exposes every camera. After installing:
 
-1. Grant camera permission. Grant microphone permission only when recording video with audio.
-2. On the rear camera, check whether the lens row offers both **0.6× Ultra-wide** and **1× Main**. Tap each and verify that the field of view changes.
-3. Pinch inward and outward in the preview; compare the readout with the slider and the 1× / 2× / 5× presets.
-4. Enable **Электронный уровень** in **Ещё**, then slowly rotate the phone in portrait and landscape. The line should settle rather than jump or drift.
-5. Export **Диагностика Camera2 • JSON** and use it to verify the camera IDs, focal lengths, zoom range, RAW and manual controls for the installed firmware.
+1. Grant camera permission. Grant microphone permission only if video sound is enabled.
+2. On the rear camera, test the lens row. Tap the wide/main buttons and confirm the field of view changes. If 0.6× is disabled, export the Camera2 JSON report; the firmware may not expose the ultra-wide sensor to third-party camera APIs.
+3. Pinch inward/outward on the preview, then compare the result with the slider and 2× / 5× quick steps.
+4. Enable **Электронный уровень** in **Ещё**. Check the displayed signed degree value while rotating in portrait and landscape; it should be close to 0.0° when the phone is level.
+5. Tap **Яркость** to read the EV explanation. Use the minus/plus controls; long-press the value to reset.
+6. In **Видео → Разрешение записи**, choose a reported resolution and make a short test clip.
+7. Test Night mode in low light. The UI tells you whether it uses a vendor extension, a Camera2 scene, preview-only Low Light Boost or normal capture.
+8. Export **Отчёт Camera2 • JSON** to verify camera IDs, focal lengths, physical/logical camera metadata, zoom range, RAW and manual controls for the installed firmware.
 
-The app only advertises capabilities visible to third-party apps through CameraX/Camera2. Some camera features may be restricted by Xiaomi's firmware even when the underlying sensor silicon supports them.
+The app advertises only capabilities visible through CameraX/Camera2. Some camera features may be restricted by Xiaomi's firmware even when the underlying sensor silicon supports them. Physical device validation is still required for autofocus, exposure, camera switching and sensor behaviour.
 
 ## Project notes
 
