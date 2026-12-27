@@ -112,12 +112,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var focusButton: Button
     private lateinit var gridButton: Button
     private lateinit var levelButton: Button
+    private lateinit var videoQualityButton: Button
+    private lateinit var videoAudioButton: Button
     private lateinit var overlayView: CameraOverlayView
     private lateinit var shutterView: TextView
     private lateinit var thumbnailButton: ImageView
     private lateinit var lensContainer: LinearLayout
     private lateinit var zoomSlider: SeekBar
     private lateinit var zoomReadout: TextView
+    private lateinit var evHelpView: TextView
     private lateinit var modeContainer: LinearLayout
     private lateinit var moreMenuControls: LinearLayout
     private val zoomButtons = mutableListOf<Button>()
@@ -231,6 +234,9 @@ class MainActivity : ComponentActivity() {
     private var timerPending = false
     private var activeRecording: Recording? = null
     private var videoCapture: VideoCapture<Recorder>? = null
+    private var selectedVideoQuality: Quality = Quality.FHD
+    private var videoAudioEnabled = true
+    private var nightSceneModeApplied = false
     private val rawDngCapture by lazy { RawDngCapture(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -1142,6 +1148,7 @@ class MainActivity : ComponentActivity() {
                     maximumFrameDurationNs = c.get(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION) ?: 0L,
                     minimumFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
                     availableAwbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(),
+                    sceneModes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES) ?: intArrayOf(),
                     depthOutputSupported = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT),
                     noiseReductionModes = c.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES) ?: intArrayOf(),
                     edgeModes = c.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES) ?: intArrayOf(),
@@ -2065,6 +2072,7 @@ class MainActivity : ComponentActivity() {
         val maximumFrameDurationNs: Long,
         val minimumFocusDistance: Float,
         val availableAwbModes: IntArray,
+        val sceneModes: IntArray,
         val depthOutputSupported: Boolean,
         val noiseReductionModes: IntArray,
         val edgeModes: IntArray,
