@@ -687,44 +687,236 @@ class MainActivity : ComponentActivity() {
     private fun buildMoreMenuControls() {
         moreMenuControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(12), dp(4), dp(12), dp(14))
         }
 
-        fun addAction(label: String, action: () -> Unit): Button {
-            val item = cameraPill(label) { action() }
-            moreMenuControls.addView(item, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
-            ).apply {
-                setMargins(0, dp(3), 0, dp(3))
-            })
-            return item
+        fun addSection(title: String, description: String) {
+            val heading = TextView(this).apply {
+                text = title
+                setTextColor(Color.rgb(190, 210, 230))
+                textSize = 11f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                letterSpacing = 0.08f
+                setPadding(dp(3), dp(14), dp(3), dp(3))
+            }
+            moreMenuControls.addView(heading, matchWrap())
+            val sub = TextView(this).apply {
+                text = description
+                setTextColor(Color.rgb(165, 165, 170))
+                textSize = 11f
+                setPadding(dp(3), 0, dp(3), dp(8))
+            }
+            moreMenuControls.addView(sub, matchWrap())
         }
 
-        manualButton = addAction("PRO • ручная экспозиция") { cycleManualPreset() }
-        whiteBalanceButton = addAction("Баланс белого") { cycleWhiteBalance() }
-        rawButton = addAction("RAW / DNG") { captureRawDng() }
-        bracketButton = addAction("HDR • брекетинг 3 кадра") { captureBracket() }
-        burstButton = addAction("Серийная съёмка ×5") { captureBurst() }
-        ultraHdrButton = addAction("Ultra HDR") { toggleUltraHdr() }
-        timerButton = addAction("Таймер") { cycleTimer() }
-        focusButton = addAction("Ручной фокус") { cycleManualFocus() }
-        gridButton = addAction("Сетка третей") { toggleGrid() }
-        levelButton = addAction("Электронный уровень") { toggleLevel() }
-        videoButton = addAction("Начать / остановить видео") { toggleVideoRecording() }
-        addAction("Диагностика Camera2 • экспорт JSON") { exportReport() }
+        fun addSetting(
+            title: String,
+            description: String,
+            value: String,
+            action: () -> Unit
+        ): Button {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(8), dp(8), dp(8))
+                background = roundedBackground(Color.rgb(34, 36, 41), dp(14))
+            }
+            val copy = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val name = TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val explanation = TextView(this).apply {
+                text = description
+                setTextColor(Color.rgb(180, 183, 190))
+                textSize = 10.5f
+                setPadding(0, dp(3), dp(5), 0)
+            }
+            copy.addView(name, matchWrap())
+            copy.addView(explanation, matchWrap())
+            card.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val actionButton = cameraPill(value) { action() }.apply {
+                textSize = 10f
+                minWidth = dp(78)
+                setPadding(dp(8), 0, dp(8), 0)
+            }
+            card.addView(
+                actionButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42))
+            )
+            moreMenuControls.addView(
+                card,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(6) }
+            )
+            return actionButton
+        }
+
+        addSection("ФОТО", "Как сохранить снимок и когда срабатывать затвору.")
+        timerButton = addSetting(
+            "Автоспуск",
+            "Камера делает снимок через 3 или 10 секунд.",
+            "Выкл.",
+            ::cycleTimer
+        )
+        rawButton = addSetting(
+            "RAW / DNG",
+            "Файл с минимальной обработкой. Нужен для последующей ручной обработки.",
+            "Снять RAW",
+            ::captureRawDng
+        )
+        ultraHdrButton = addSetting(
+            "Ultra HDR",
+            "Расширенная яркость и детали в светах. Работает только на совместимых камерах.",
+            "Выключен",
+            ::toggleUltraHdr
+        )
+        bracketButton = addSetting(
+            "Эксповилка 3 кадра",
+            "Сохранить три фото с разной яркостью: темнее, обычно и светлее.",
+            "Снять 3",
+            ::captureBracket
+        )
+        burstButton = addSetting(
+            "Серия фотографий",
+            "Сделать пять последовательных кадров.",
+            "×5 кадров",
+            ::captureBurst
+        )
+
+        addSection("КОМПОЗИЦИЯ", "Вспомогательные линии видны только на экране и не попадают в фото.")
+        gridButton = addSetting(
+            "Сетка третей",
+            "Помогает ровно расположить горизонт и объект в кадре.",
+            "Выключена",
+            ::toggleGrid
+        )
+        levelButton = addSetting(
+            "Электронный уровень",
+            "Показывает наклон телефона в градусах. Зелёный цвет означает, что кадр ровный.",
+            "Включить",
+            ::toggleLevel
+        )
+
+        addSection("PRO • РУЧНЫЕ НАСТРОЙКИ", "Для тех случаев, когда автоматика камеры не даёт нужный результат.")
+        manualButton = addSetting(
+            "ISO и выдержка",
+            "ISO отвечает за чувствительность, выдержка — за время съёмки. Повышение ISO добавляет шум.",
+            "Авто",
+            ::cycleManualPreset
+        )
+        whiteBalanceButton = addSetting(
+            "Баланс белого",
+            "Меняет оттенок изображения: авто, лампа, дневной свет, облачно и другие режимы.",
+            "Авто",
+            ::cycleWhiteBalance
+        )
+        focusButton = addSetting(
+            "Ручной фокус",
+            "Позволяет выбрать дальний, средний или близкий фокус вместо автофокуса.",
+            "Авто",
+            ::cycleManualFocus
+        )
+
+        addSection("ВИДЕО", "Разрешение влияет на детализацию и размер файла. Частоту кадров выбирает камера.")
+        videoQualityButton = addSetting(
+            "Разрешение записи",
+            "Выбери максимальное разрешение, которое поддерживает текущий объектив.",
+            videoQualityLabel(selectedVideoQuality),
+            ::showVideoQualityDialog
+        )
+        videoAudioButton = addSetting(
+            "Звук в видео",
+            "Записывать ли звук с микрофона вместе с видео.",
+            if (videoAudioEnabled) "Включён" else "Выключен",
+            ::toggleVideoAudio
+        )
+        videoButton = addSetting(
+            "Запись видео",
+            "Начать или остановить запись с выбранным разрешением.",
+            "Начать",
+            ::toggleVideoRecording
+        )
+
+        addSection("СИСТЕМА", "Сведения о камерах и возможностях прошивки телефона.")
+        addSetting(
+            "Отчёт Camera2",
+            "Сохранить технический отчёт, чтобы проверить доступные объективы и режимы.",
+            "Экспорт JSON",
+            ::exportReport
+        )
     }
 
     private fun showMoreMenu() {
         (moreMenuControls.parent as? ViewGroup)?.removeView(moreMenuControls)
         val scroll = ScrollView(this).apply {
             addView(moreMenuControls)
-            isFillViewport = true
+            isFillViewport = false
+            overScrollMode = ViewGroup.OVER_SCROLL_NEVER
         }
-        AlertDialog.Builder(this)
-            .setTitle("Дополнительные инструменты")
-            .setView(scroll)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(8))
+            background = roundedBackground(Color.rgb(22, 23, 27), dp(22))
+        }
+        val heading = TextView(this).apply {
+            text = "Настройки камеры"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(4), dp(4), dp(4), dp(2))
+        }
+        val explanation = TextView(this).apply {
+            text = "Каждый пункт подписан: что он меняет и когда нужен."
+            setTextColor(Color.rgb(175, 178, 185))
+            textSize = 11f
+            setPadding(dp(4), 0, dp(4), dp(10))
+        }
+        sheet.addView(heading, matchWrap())
+        sheet.addView(explanation, matchWrap())
+        sheet.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        val dialog = AlertDialog.Builder(this)
+            .setView(sheet)
             .setPositiveButton("Готово", null)
-            .show()
+            .create()
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(roundedBackground(Color.rgb(22, 23, 27), dp(22)))
+        dialog.window?.setLayout(
+            resources.displayMetrics.widthPixels - dp(20),
+            (resources.displayMetrics.heightPixels * 0.84f).toInt()
+        )
+        refreshSettingsLabels()
+    }
+
+    private fun refreshSettingsLabels() {
+        if (!::videoQualityButton.isInitialized) return
+        timerButton.text = when (timerSeconds) {
+            0 -> "Выкл."
+            else -> timerSeconds.toString() + " с"
+        }
+        gridButton.text = if (gridEnabled) "Включена" else "Выключена"
+        levelButton.text = if (levelEnabled) "Включён" else "Выключен"
+        videoQualityButton.text = videoQualityLabel(selectedVideoQuality)
+        videoAudioButton.text = if (videoAudioEnabled) "Включён" else "Выключен"
+        if (activeRecording != null) {
+            videoButton.text = "Остановить"
+        } else {
+            videoButton.text = "Начать"
+        }
+    }
+
+    private fun toggleVideoAudio() {
+        videoAudioEnabled = !videoAudioEnabled
+        if (::videoAudioButton.isInitialized) {
+            videoAudioButton.text = if (videoAudioEnabled) "Включён" else "Выключен"
+        }
     }
 
     private fun selectUiMode(mode: String) {
