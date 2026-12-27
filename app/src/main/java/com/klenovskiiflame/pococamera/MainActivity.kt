@@ -223,6 +223,7 @@ class MainActivity : ComponentActivity() {
     private var appCameras: List<CameraDescriptor> = emptyList()
     private var selectedIndex = 0
     private var flashOn = false
+    private var flashModeIndex = 0
     private var extensionsManager: ExtensionsManager? = null
     private var selectedExtensionMode = -1
     private var ultraHdrRequested = false
@@ -395,7 +396,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val topRow = row()
-        flashButton = cameraPill("⚡ Auto") { toggleFlash() }
+        flashButton = cameraPill("⚡ Авто") { toggleFlash() }
         topRow.addView(flashButton, weightParams(1f))
         featureButton = cameraPill("HDR+") {
             if (selectedUiMode == "VIDEO") showVideoQualityDialog() else cycleExtensionMode()
@@ -492,7 +493,7 @@ class MainActivity : ComponentActivity() {
         )
 
         val quickZoomRow = row().apply { gravity = Gravity.CENTER }
-        listOf(1f, 2f, 5f).forEach { zoom ->
+        listOf(2f, 5f).forEach { zoom ->
             val chip = cameraPill(String.format(Locale.US, "%.0f×", zoom), zoom == 1f) {
                 selectZoomPreset(zoom)
             }
@@ -681,18 +682,21 @@ class MainActivity : ComponentActivity() {
     ): Button = Button(this).apply {
         text = label
         isAllCaps = false
-        textSize = 12f
-        setTextColor(if (selected) Color.rgb(15, 25, 38) else Color.WHITE)
-        background = roundedBackground(
-            if (selected) Color.rgb(157, 199, 255) else Color.argb(155, 36, 36, 36),
-            dp(24)
-        )
+        textSize = 12.5f
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        setTextColor(if (selected) Color.rgb(17, 26, 38) else Color.rgb(246, 247, 250))
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(if (selected) Color.rgb(176, 208, 255) else Color.argb(208, 39, 42, 48))
+            cornerRadius = dp(24).toFloat()
+            if (!selected) setStroke(dp(1), Color.argb(55, 255, 255, 255))
+        }
         stateListAnimator = null
         minHeight = dp(40)
         minimumHeight = dp(40)
         minWidth = dp(42)
         minimumWidth = dp(42)
-        setPadding(dp(10), 0, dp(10), 0)
+        setPadding(dp(12), 0, dp(12), 0)
         setOnClickListener { action() }
     }
 
@@ -1266,7 +1270,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshZoomButtons() {
         if (zoomButtons.isEmpty()) return
-        val values = listOf(1f, 2f, 5f)
+        val values = listOf(2f, 5f)
         zoomButtons.forEachIndexed { index, button ->
             val selected = kotlin.math.abs(selectedZoomPreset - values[index]) < 0.08f
             button.background = roundedBackground(
@@ -1503,7 +1507,8 @@ class MainActivity : ComponentActivity() {
             observeZoomState(activeCamera)
             imageCapture = capture
             flashOn = false
-            capture.flashMode = ImageCapture.FLASH_MODE_OFF
+            flashModeIndex = 0
+            capture.flashMode = ImageCapture.FLASH_MODE_AUTO
             applyMaxQualityPipeline()
             applyNightSceneMode()
             refreshLensLabels()
@@ -2150,12 +2155,16 @@ class MainActivity : ComponentActivity() {
     private fun toggleFlash() {
         val desc = appCameras.getOrNull(selectedIndex)
         if (desc?.flashAvailable != true) {
-            toast("Вспышка не заявлена для этого объектива.")
+            toast("Вспышка недоступна на этом объективе.")
             return
         }
-        flashOn = !flashOn
-        imageCapture?.flashMode =
-            if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        flashModeIndex = (flashModeIndex + 1) % 3
+        flashOn = flashModeIndex == 1
+        imageCapture?.flashMode = when (flashModeIndex) {
+            0 -> ImageCapture.FLASH_MODE_AUTO
+            1 -> ImageCapture.FLASH_MODE_ON
+            else -> ImageCapture.FLASH_MODE_OFF
+        }
         refreshFlash()
     }
 
@@ -2223,10 +2232,17 @@ class MainActivity : ComponentActivity() {
     private fun refreshFlash() {
         val supported = appCameras.getOrNull(selectedIndex)?.flashAvailable == true
         flashButton.isEnabled = supported
+        flashButton.alpha = if (supported) 1f else 0.45f
         flashButton.text = when {
-            !supported -> "Вспышка: нет"
-            flashOn -> "Вспышка: вкл."
-            else -> "Вспышка: выкл."
+            !supported -> "⚡ Нет"
+            flashModeIndex == 0 -> "⚡ Авто"
+            flashModeIndex == 1 -> "⚡ Вкл."
+            else -> "⚡ Выкл."
+        }
+        flashButton.contentDescription = "Вспышка: " + when (flashModeIndex) {
+            0 -> "автоматически"
+            1 -> "включена"
+            else -> "выключена"
         }
     }
 
