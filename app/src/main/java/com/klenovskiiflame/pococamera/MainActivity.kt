@@ -1356,22 +1356,26 @@ class MainActivity : ComponentActivity() {
     private fun toggleGrid() {
         gridEnabled = !gridEnabled
         overlayView.gridEnabled = gridEnabled
-        gridButton.text = if (gridEnabled) "Сетка: вкл." else "Сетка: выкл."
+        if (::gridButton.isInitialized) {
+            gridButton.text = if (gridEnabled) "Включена" else "Выключена"
+        }
     }
 
     private fun toggleLevel() {
         levelEnabled = !levelEnabled
         filteredRollDegrees = null
         overlayView.levelEnabled = levelEnabled
-        levelButton.text = when {
-            !levelEnabled -> "Уровень: выкл."
-            rotationSensor != null -> "Уровень: вкл."
-            else -> "Уровень: нет датчика"
+        if (::levelButton.isInitialized) {
+            levelButton.text = when {
+                !levelEnabled -> "Выключен"
+                rotationSensor != null -> "Включён"
+                else -> "Нет датчика"
+            }
         }
         if (levelEnabled && rotationSensor == null) {
-            toast("Не найден датчик ориентации устройства.")
+            toast("Датчик ориентации не найден. Уровень недоступен на этой прошивке.")
         } else if (levelEnabled) {
-            toast("Уровень включён • держите телефон в рабочем положении камеры.")
+            toast("Уровень включён. Наклон показывается в градусах над центром кадра.")
         }
     }
 
@@ -1669,8 +1673,8 @@ class MainActivity : ComponentActivity() {
             else -> 0
         }
         timerButton.text = when (timerSeconds) {
-            0 -> "Таймер: выкл."
-            else -> "Таймер: ${timerSeconds}с"
+            0 -> "Выкл."
+            else -> timerSeconds.toString() + " с"
         }
     }
 
@@ -1866,22 +1870,22 @@ class MainActivity : ComponentActivity() {
                 .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, next)
                 .build()
             Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options)
-            whiteBalanceButton.text = "WB: ${awbModeName(next)}"
+            whiteBalanceButton.text = awbModeName(next)
         } catch (e: Exception) {
             toast("Баланс белого не поддерживается: ${e.message}")
         }
     }
 
     private fun awbModeName(mode: Int): String = when (mode) {
-        CaptureRequest.CONTROL_AWB_MODE_AUTO -> "авто"
-        CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT -> "лампа"
-        CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT -> "fluor"
-        CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT -> "тёплый"
-        CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT -> "день"
-        CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "облачно"
-        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "закат"
-        CaptureRequest.CONTROL_AWB_MODE_SHADE -> "тень"
-        else -> "режим $mode"
+        CaptureRequest.CONTROL_AWB_MODE_AUTO -> "Авто"
+        CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT -> "Лампа"
+        CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT -> "Люминесцентный"
+        CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT -> "Тёплый свет"
+        CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT -> "Дневной свет"
+        CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "Облачно"
+        CaptureRequest.CONTROL_AWB_MODE_TWILIGHT -> "Сумерки"
+        CaptureRequest.CONTROL_AWB_MODE_SHADE -> "Тень"
+        else -> "Режим " + mode
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -1926,11 +1930,17 @@ class MainActivity : ComponentActivity() {
     private fun refreshProControlLabels() {
         val descriptor = appCameras.getOrNull(selectedIndex)
         rawButton.isEnabled = descriptor?.rawSupported == true
-        rawButton.text = if (descriptor?.rawSupported == true) "RAW / DNG" else "RAW: нет"
+        rawButton.text = if (descriptor?.rawSupported == true) "Снять" else "Нет RAW"
         manualButton.isEnabled = descriptor?.manualSensorSupported == true
-        if (!manualMode) manualButton.text = "PRO: авто"
+        if (!descriptor?.manualSensorSupported.orFalse()) {
+            manualButton.text = "Недоступно"
+        } else if (!manualMode) {
+            manualButton.text = "Авто"
+        }
         focusButton.isEnabled = (descriptor?.minimumFocusDistance ?: 0f) > 0f
-        if (!focusButton.isEnabled) focusButton.text = "Фокус: fixed"
+        if (!focusButton.isEnabled) focusButton.text = "Фиксированный"
+        else if (focusIndex == 0) focusButton.text = "Автофокус"
+        refreshSettingsLabels()
     }
 
     private fun toggleVideoRecording() {
