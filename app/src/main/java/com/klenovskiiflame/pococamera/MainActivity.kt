@@ -1932,7 +1932,7 @@ class MainActivity : ComponentActivity() {
         rawButton.isEnabled = descriptor?.rawSupported == true
         rawButton.text = if (descriptor?.rawSupported == true) "Снять" else "Нет RAW"
         manualButton.isEnabled = descriptor?.manualSensorSupported == true
-        if (!descriptor?.manualSensorSupported.orFalse()) {
+        if (descriptor?.manualSensorSupported != true) {
             manualButton.text = "Недоступно"
         } else if (!manualMode) {
             manualButton.text = "Авто"
