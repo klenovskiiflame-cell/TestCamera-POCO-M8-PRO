@@ -398,7 +398,7 @@ class MainActivity : ComponentActivity() {
         val topRow = row()
         flashButton = cameraPill("⚡ Авто") { toggleFlash() }
         topRow.addView(flashButton, weightParams(1f))
-        featureButton = cameraPill("HDR+") {
+        featureButton = cameraPill("Режим") {
             if (selectedUiMode == "VIDEO") showVideoQualityDialog() else cycleExtensionMode()
         }
         topRow.addView(featureButton, weightParams(1f))
@@ -844,6 +844,20 @@ class MainActivity : ComponentActivity() {
             "Позволяет выбрать дальний, средний или близкий фокус вместо автофокуса.",
             "Авто",
             ::cycleManualFocus
+        )
+
+        addSection("НОЧНАЯ СЪЁМКА", "Ночная обработка зависит от прошивки. Подсветка предпросмотра помогает видеть кадр, но не делает многокадровый ночной снимок.")
+        addSetting(
+            "Как работает режим «Ночь»",
+            "Приоритет: фирменный ночной режим камеры, затем штатная ночная сцена, затем подсветка предпросмотра. Если ничего не предоставлено, снимок будет обычным.",
+            if (selectedExtensionMode == ExtensionMode.NIGHT) "HAL" else if (lowLightBoostApplied) "Экран" else if (nightSceneModeApplied) "Сцена" else "Авто",
+            {
+                AlertDialog.Builder(this)
+                    .setTitle("Что делает режим «Ночь»")
+                    .setMessage("Приложение сначала ищет ночной режим, который предоставляет прошивка. На Android 15+ может включить Low Light Boost — он осветляет только предпросмотр и видео. Если HAL не даёт ночную обработку для фото, снимок будет обычным. Это не Google Night Sight.")
+                    .setPositiveButton("Понятно", null)
+                    .show()
+            }
         )
 
         addSection("ВИДЕО", "Разрешение влияет на детализацию и размер файла. Частоту кадров выбирает камера.")
@@ -1522,7 +1536,6 @@ class MainActivity : ComponentActivity() {
             flashModeIndex = 0
             capture.flashMode = ImageCapture.FLASH_MODE_AUTO
             applyMaxQualityPipeline()
-            applyNightSceneMode()
             refreshLensLabels()
             refreshZoom()
             refreshExposure()
@@ -1533,6 +1546,7 @@ class MainActivity : ComponentActivity() {
             refreshZoomButtons()
             refreshLensSelector()
             statusView.text = "Готово • ${descriptor.friendlyName()} • ${if (ultraHdrRequested) "Ultra HDR" else "JPEG"}"
+            applyNightSceneMode()
         } catch (e: Exception) {
             activeCamera = null
             imageCapture = null
@@ -1625,11 +1639,11 @@ class MainActivity : ComponentActivity() {
         val manager = extensionsManager ?: return listOf(-1 to "обычный")
         val options = mutableListOf(-1 to "обычный")
         val candidates = listOf(
-            ExtensionMode.AUTO to "AUTO",
+            ExtensionMode.AUTO to "Авто",
             ExtensionMode.HDR to "HDR",
-            ExtensionMode.NIGHT to "NIGHT",
-            ExtensionMode.BOKEH to "PORTRAIT",
-            ExtensionMode.FACE_RETOUCH to "FACE"
+            ExtensionMode.NIGHT to "Ночь+",
+            ExtensionMode.BOKEH to "Портрет",
+            ExtensionMode.FACE_RETOUCH to "Ретушь"
         )
         candidates.forEach { (mode, label) ->
             if (runCatching { manager.isExtensionAvailable(base, mode) }.getOrDefault(false)) {
@@ -1654,7 +1668,7 @@ class MainActivity : ComponentActivity() {
             selectedUiMode == "NIGHT" && selectedExtensionMode == ExtensionMode.NIGHT -> "Ночь · HAL"
             selectedUiMode == "NIGHT" && lowLightBoostApplied -> "Ночь · экран"
             selectedUiMode == "NIGHT" && nightSceneModeApplied -> "Ночь · HAL"
-            selectedUiMode == "NIGHT" -> "Ночь · авто"
+            selectedUiMode == "NIGHT" -> "Ночь · обычное фото"
             selectedUiMode == "PORTRAIT" -> "Портрет"
             else -> current?.second ?: "HDR"
         }
